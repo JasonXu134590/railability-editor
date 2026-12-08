@@ -1,0 +1,11 @@
+/node_modules/
+/dist/
+/.vite/
+/qa.local/
+/test-results/
+/playwright-report/
+*.local
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,776 @@
+{
+  "version": "1.0.1",
+  "build": "__BUILD_NUMBER__",
+  "releases": [
+    {
+      "version": "1.0.1",
+      "date": "2026-12-08",
+      "build": "__BUILD_NUMBER__",
+      "items": ["关于弹窗新增 GitHub 仓库入口，并显示编辑器的 CC BY-NC-SA 4.0 许可。"],
+      "items_en": ["The About dialog links to the GitHub repository and shows the editor’s CC BY-NC-SA 4.0 license."],
+      "items_ja": ["「このアプリについて」に GitHub リポジトリへのリンクと、エディターの CC BY-NC-SA 4.0 ライセンスを追加しました。"]
+    },
+    {
+      "version": "1.0.1",
+      "date": "2026-12-07",
+      "build": 1198,
+      "items": [
+        "加速带单向箭头的长线路和大型换乘组的重绘，落笔位置与预览一致时直接复用绘线结果。",
+        "加速大型地图的小范围框选与批量选区反馈，减少连续添加站点和线路、载入大型换乘组时的等待。",
+        "大型地图的绘线吸附、内容筛选、小地图和批量属性面板响应更快，导出等对话框按需加载。",
+        "缩短重叠区间样式、线路拆分和大型换乘组的处理时间，减少保留较长撤销历史时的开销。",
+        "切换项目时保护绘线、内联编辑、样式和里程草稿，刷新小地图并结束切换前开始的拖动。",
+        "修复样式包预览失效、底图替换串到其他项目、图片拖入错误图层，以及拖入 SVG 后需要撤销两次的问题。",
+        "修复搜索与多选、剪贴板回退、线路拆分、路线查询表单、图片导出范围与倍率、PDF 任务切换、Windows 文件名和语言切换。"
+      ],
+      "items_en": [
+        "Redraw long lines with one-way arrows and large interchange groups faster, and reuse the drawing preview when placing a point at the previewed position.",
+        "Faster small-area box selection and large selection outlines, with shorter waits when adding stations or lines and loading large interchange groups.",
+        "Improved drawing and snapping, Content filters, the minimap, and the multi-selection Inspector on large maps. Export and other dialogs load on demand.",
+        "Reduced processing time for overlapping path sections, line splitting, large interchange groups, and long undo histories.",
+        "Protected drawing, inline, style, and distance drafts when switching projects. The minimap refreshes and ends any drag started on the previous map.",
+        "Fixed outdated style package previews, basemap replacements reaching another project, images landing on the wrong layer, and SVG placement requiring two undo steps.",
+        "Fixed search and multi-selection, clipboard fallback, line splitting, the route query form, image export scope and scale, switching PDF jobs, Windows filenames, and language switching."
+      ],
+      "items_ja": [
+        "片方向の矢印を含む長い路線と大規模な乗換グループの再描画を高速化し、プレビューと同じ位置に点を置く際は計算結果を再利用します。",
+        "大規模な地図での範囲選択と複数選択の表示を高速化し、駅や路線の追加、大規模な乗換グループの読み込み時の待ち時間を短縮しました。",
+        "大規模な地図で、路線描画とスナップ、コンテンツの絞り込み、ミニマップ、複数選択時のプロパティ表示を高速化しました。書き出しなどのダイアログは必要時に読み込みます。",
+        "区間スタイルの重なり、路線の分割、大規模な乗換グループ、長い取り消し履歴の処理負荷を軽減しました。",
+        "プロジェクト切替時に描画、インライン編集、スタイル、キロ程の下書きを保護します。ミニマップを更新し、切替前に開始したドラッグを終了します。",
+        "古いスタイルパッケージのプレビュー、別プロジェクトへの下絵の置き換え、画像の配置レイヤー、SVG 配置に取り消しが 2 回必要な問題を修正しました。",
+        "検索と複数選択、クリップボード、路線分割、経路検索フォーム、画像の書き出し範囲と倍率、PDF 処理の切替、Windows のファイル名、言語切替を修正しました。"
+      ]
+    },
+    {
+      "version": "1.0.1",
+      "date": "2026-12-06",
+      "build": 1194,
+      "items": [
+        "全面优化前端编辑操作流：工具切换与内联编辑后自动回收画布焦点，补全工具快捷键，属性面板前置常用锁定/删除操作，切换图层不再误清画布选区，历史记录支持点击直达任意步骤。",
+        "重构移动端工具栏、吸附菜单、绘线草稿栏与工具抽屉，严格遵循 ValanceUI 扁平几何规范，修复吸附按钮错位、叠放顺序菜单被裁切及未保存标记与搜索框重叠等问题。",
+        "优化样式预览、覆盖层渲染与大地图搜索性能，完善未保存里程提醒、整线编号空态、样式包冲突预览与转换器超时重试等细节。",
+        "整图导出 PNG 和 SVG 现在按可见内容裁切，避免画布边缘出现大面积留白。",
+        "超大 PNG 可按设定倍率分块导出，支持进度显示和取消。",
+        "支持直接打开或拖入可识别的外部地图，使用 x2railx 转换后可在编辑器中一键打开。",
+        "文件菜单可下载压实的 RAILX 副本，也可主动扫描文件并恢复最近一次有效保存。"
+      ],
+      "items_en": [
+        "Streamlined editing workflows: automatically restore canvas focus after tool switches and inline edits, added missing tool shortcuts, promoted Lock/Delete in the Inspector, preserved canvas selection when switching layers, and enabled click-to-jump in History.",
+        "Rebuilt mobile toolbars, snap menu, line draft bar, and tools drawer to strictly follow ValanceUI flat geometry guidelines, fixing snap button styling, clipped stacking-order dropdowns, and unsaved indicator overlap.",
+        "Optimized style preview, overlay rendering, and search responsiveness; added unsaved mileage guards, empty states, persistent style-package rename previews, and converter timeout retry.",
+        "Whole-map PNG and SVG exports now crop to visible content, removing large empty margins around the map.",
+        "Export oversized PNGs at the chosen scale with progress and cancellation.",
+        "Open or drop supported external maps, then open the x2railx conversion directly in the editor.",
+        "Download a compact RAILX copy or scan a file for its latest valid save from the File menu."
+      ],
+      "items_ja": [
+        "編集フローを全面改善しました。ツール切替やインライン編集後にキャンバスへ自動でフォーカスを戻し、ツールショートカットを補完、属性パネルにロック／削除を前面配置、レイヤー切替時に選択を維持、履歴のクリックジャンプにも対応しました。",
+        "モバイル版のツールバー、スナップメニュー、路線描画バー、ツール引き出しを ValanceUI のフラット幾何規定に沿って再構築し、スナップボタンの崩れ、重なり順メニューの見切れ、未保存マークと検索欄の重なりを修正しました。",
+        "スタイルプレビュー・オーバーレイ描画・検索の応答性能を最適化し、キロ程の未保存警告や空状態表示、変換ツールのタイムアウト再試行などを追加しました。",
+        "地図全体を PNG や SVG に書き出す際、表示内容に合わせて範囲を切り詰め、周囲の大きな余白を解消しました。",
+        "大きな PNG を指定した倍率で分割処理して書き出せます。進捗の確認や中止も可能です。",
+        "対応する外部地図を開くかドロップし、x2railx で変換した結果をエディターで直接開けます。",
+        "ファイルメニューから圧縮した RAILX のコピーをダウンロードしたり、ファイルを調べて最新の有効な保存内容を復元したりできます。"
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-11-30",
+      "build": 1191,
+      "items": [
+        "全面重构 Railability 编辑器，重新设计界面和编辑流程，并优化大地图编辑性能。"
+      ],
+      "items_en": [
+        "Rebuilt the Railability editor with a redesigned interface and editing workflow and improved performance on large maps."
+      ],
+      "items_ja": [
+        "Railability エディターを全面的に再構築しました。画面と編集の流れを刷新し、大規模な地図の編集性能を改善しました。"
+      ]
+    },
+    {
+      "version": "0.3.1",
+      "date": "2026-11-28",
+      "build": 1144,
+      "items": [
+        "重构编辑器界面与动效。手机可直接打开属性，框选栏保持在屏幕内并可横滑，线路颜色移至外观。",
+        "形状面板更紧凑，支持沿轮廓插点。圆和椭圆插点后保持平滑，支持撤销。",
+        "改善底图缩放，导入后可用滑杆、1:1 或适配画布校准比例。画布默认降低底图分辨率，导出使用原图。",
+        "样式包升级为 RAILS v2，内置 JR East、Tokyo Metro 主题，支持设为默认、自动站号和本机缓存。",
+        "打开项目后可直接选择对象。共享站可指定要拆分的线路，同名站可准确设为路线端点。"
+      ],
+      "items_en": [
+        "Redesigned the editor and its motion. Open Properties directly on phones, swipe the selection toolbar within the viewport, and find line colors under Appearance.",
+        "The compact shape panel supports inserting nodes along outlines. Circles and ellipses stay smooth after insertion, and edits can be undone.",
+        "Smoother basemap zooming. After import, calibrate the scale with a slider, 1:1, or Fit. The canvas uses reduced resolution by default. Exports use the original image.",
+        "RAILS v2 theme packs include JR East and Tokyo Metro themes, project defaults, automatic station numbering, and optional local caching.",
+        "Select objects immediately after opening a project. Choose which line to split at a shared station, and set the right route endpoint when station names match."
+      ],
+      "items_ja": [
+        "エディターの外観と動作を刷新しました。スマートフォンでプロパティを直接開け、画面内の範囲選択バーを横にスワイプできます。路線の色は外観タブに移動しました。",
+        "図形パネルを小型化し、輪郭にノードを追加できるようにしました。円や楕円は追加後も滑らかで、操作を元に戻せます。",
+        "背景図のズームを改善しました。読み込み後はスライダー、1:1、キャンバス合わせで縮尺を調整できます。画面表示は解像度を下げ、書き出しには元画像を使います。",
+        "RAILS v2 テーマパックは JR East と Tokyo Metro のテーマを内蔵し、既定設定、自動駅ナンバリング、ローカルキャッシュに対応しました。",
+        "プロジェクトを開くとすぐにオブジェクトを選択できます。共用駅で分割する路線を選べ、同名の駅も経路の端点に正しく指定できます。"
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-11-27",
+      "build": 1099,
+      "items": [
+        "新增 2.5D 视图与全局小地图，支持旋转、倾斜、调整站体高度和快速定位。视图书签可更新并保存 2.5D 视角。",
+        "绘线可逐点撤销，站名可用 Enter 快速编辑，格式刷可连续应用。框选可直接拖动，并将多站合并为换乘站簇。",
+        "改进线路与车站样式编辑，支持直接管理图层、切换预览背景、应用已有样式和清理未使用样式。",
+        "图片与底图支持 WebP，新增彩色地形图标。锁定底图可在管理区定位和调节透明度，画布选择会略过底图。",
+        "路线查询支持站名联想，项目检查定位时保留结果。切换里程线路前会提示未保存修改，文件菜单可直达自动保存设置。",
+        "开发者模式新增画布画质、手势和 2.5D 导出等实验选项。修复长文字截断和手机书签误收起。"
+      ],
+      "items_en": [
+        "New 2.5D view and minimap with rotation, tilt, adjustable station height, and quick navigation. View bookmarks can be updated and store 2.5D angles.",
+        "Undo one point at a time while drawing, press Enter to edit station names, and apply the format brush repeatedly. Drag boxed selections directly or merge selected stations into an interchange cluster.",
+        "Manage line and station style layers directly, switch preview backgrounds, apply existing styles, and remove unused styles.",
+        "Import WebP images and basemaps and use new colored terrain icons. Locked basemaps are skipped during canvas selection. Locate them and adjust opacity in the manager.",
+        "Route Finder suggests station names. Project checks keep their results when you locate an issue. Mileage editing warns about unsaved changes when switching lines, and the File menu links to autosave settings.",
+        "Developer mode adds experimental rendering, gesture, and 2.5D export options. Fixed clipped long text and view bookmarks closing unexpectedly on phones."
+      ],
+      "items_ja": [
+        "2.5D ビューと全体ミニマップを追加。回転・傾斜・駅の高さ調整や素早い移動が可能です。ビューのブックマークは更新でき、2.5D の視点も保存します。",
+        "路線描画を1点ずつ取り消し、Enter で駅名を編集し、書式コピーを連続適用できます。範囲選択は枠内からドラッグでき、複数駅を乗換駅クラスターにまとめられます。",
+        "路線・駅スタイルのレイヤーを直接管理し、プレビュー背景の切り替え、既存スタイルの適用、未使用スタイルの整理ができます。",
+        "画像と背景図が WebP に対応し、カラー地形アイコンを追加しました。ロック中の背景図はキャンバスの選択対象から外れ、管理画面で位置確認と不透明度の調整ができます。",
+        "経路検索に駅名候補を追加。問題箇所へ移動しても検査結果を保持します。キロ程編集で路線を切り替える前に未保存の変更を通知し、ファイルメニューから自動保存の設定を開けます。",
+        "開発者モードに描画品質・ジェスチャー・2.5D 書き出しの実験設定を追加。長い文字の欠けと、スマートフォンでブックマークが意図せず閉じる問題を修正しました。"
+      ]
+    },
+    {
+      "version": "0.2.807",
+      "date": "2026-11-24",
+      "build": 975,
+      "items": [
+        "加快带有曲线和多图层线路样式的大型地图的打开与刷新，减少拖动对象前后的卡顿。",
+        "优化大地图中删除对象、批量删除选区、撤销与重做，以及单个对象属性、锁定与可见性修改时的响应速度，减少卡顿。"
+      ],
+      "items_en": [
+        "Large maps with curves and layered line styles open and refresh faster, with smoother object dragging.",
+        "Improved responsiveness on large maps when deleting objects or selections, undoing and redoing, and editing individual object properties, lock states, or visibility."
+      ],
+      "items_ja": [
+        "曲線や複数レイヤーの路線スタイルを含む大規模地図の読み込みと再描画を高速化し、オブジェクトのドラッグ時の引っかかりを軽減。",
+        "大規模地図でのオブジェクト削除、範囲削除、元に戻す・やり直し、個別プロパティ・ロック・表示切替の応答速度を改善し、引っかかりを軽減。"
+      ]
+    },
+    {
+      "version": "0.2.806",
+      "date": "2026-11-23",
+      "build": 966,
+      "items": [
+        "大幅优化大地图编辑与浏览流畅度，加快站名绘制、点选切换，以及拖动线路节点、地形顶点、整线与框选对象时的响应速度。",
+        "默认自动保存间隔调整为 300 秒。",
+        "SDK 支持直接打开 GeoJSON 和原生 v4 JSON。",
+        "优化平板与 iPadOS Safari 的界面排版及输入体验，修复控件错位与悬浮操作条裁切。",
+        "统一导出菜单中印刷排版 / PDF 按钮的样式。",
+        "启动时检查浏览器兼容性，对不支持的浏览器显示提示并列出缺失功能。"
+      ],
+      "items_en": [
+        "Significantly improved large-map editing and viewing responsiveness, speeding up station-label rendering, selection switching, and dragging line nodes, terrain vertices, paths, and box selections.",
+        "Changed the default autosave interval to 300 seconds.",
+        "The SDK opens GeoJSON and native v4 JSON directly.",
+        "Improved tablet and iPadOS Safari layout and input sizing, fixing misaligned controls and clipped floating actions.",
+        "Unified the Print / PDF button style in the Export menu.",
+        "Added a startup browser compatibility check that displays an unsupported notice and lists missing capabilities."
+      ],
+      "items_ja": [
+        "大規模地図での編集と閲覧の滑らかさを大幅に向上し、駅名描画、選択切り替え、路線ノード・地形頂点・路線全体・範囲選択のドラッグ応答を高速化。",
+        "既定の自動保存間隔を 300 秒に変更。",
+        "SDK は GeoJSON とネイティブ v4 JSON を直接開けます。",
+        "タブレットと iPadOS Safari のレイアウトと入力欄を改善し、配置ずれとフローティング操作バーの切れを修正。",
+        "書き出しメニューの印刷 / PDF ボタンのスタイルを統一。",
+        "起動時のブラウザー互換性チェックを追加し、非対応ブラウザーでは案内と不足機能を表示。"
+      ]
+    },
+    {
+      "version": "0.2.805",
+      "date": "2026-11-19",
+      "build": 925,
+      "items": [
+        "改善大量区间、渐变和自定义圆角线路的编辑与局部预览响应，加快区间范围与图层选项加载。",
+        "加快跨项目粘贴时共享样式和资源的匹配。",
+        "精简发布包，移除旧版本及重复资源；部署更新后，已打开页面需刷新。",
+        "新增网站首页与 SDK 文档页面，支持从官网直接引入编译好的 SDK。",
+        "优化平板横竖屏的侧栏停靠与触控布局，减少面板遮挡和顶部操作拥挤。"
+      ],
+      "items_en": [
+        "Improved editing and regional previews for lines with many sections, gradients or custom corners, and sped up section and map-layer choices.",
+        "Sped up matching shared styles and resources when pasting between projects.",
+        "Reduced release size by removing old and duplicate assets. Refresh open pages after deployment updates.",
+        "Added a website home and SDK documentation, with compiled SDK modules available directly from the official site.",
+        "Improved tablet sidebar docking and touch layouts in both orientations, reducing overlapping panels and crowded top controls."
+      ],
+      "items_ja": [
+        "多数の区間、グラデーション、個別の角丸設定を持つ路線の編集と区間プレビューを高速化し、区間範囲と地図レイヤーの選択肢の読み込みを改善。",
+        "プロジェクト間の貼り付けで共有スタイルとリソースの照合を高速化。",
+        "旧バージョンと重複リソースを除いて配布サイズを削減。更新後は開いているページを再読み込みしてください。",
+        "ホームと SDK ドキュメントを追加。公式サイトからビルド済み SDK を直接読み込めます。",
+        "タブレットの縦横画面でサイドパネルの配置とタッチ操作を改善し、パネルの重なりと上部操作欄の混雑を軽減。"
+      ]
+    },
+    {
+      "version": "0.2.800",
+      "date": "2026-11-16",
+      "build": 905,
+      "items": [
+        "修复站名位置、方向及图层名称翻译。",
+        "车站所属线路移至属性顶部，优化大地图中的脱离与文字替换操作。",
+        "里程与票价支持自定义货币和批量填写。",
+        "新增定时保存，默认每 3 分钟保存修改。",
+        "精简属性面板与关于页面，新增属性搜索。",
+        "修复 Chrome 文件打开问题，改善加载进度；打开新项目后重置撤销历史。",
+        "SDK 改善大图局部编辑与后台处理，新增线路结构接口、三语路线摘要、React/Vue 接入与自动资源部署。"
+      ],
+      "items_en": [
+        "Fixed station-name positioning, direction and map layer translations.",
+        "Moved station line memberships to the top of Properties and improved detaching and text replacement on large maps.",
+        "Added custom currencies and bulk entry for mileage and fares.",
+        "Added autosave, saving changes every 3 minutes by default.",
+        "Simplified Properties and About, with property search.",
+        "Fixed opening files in Chrome and improved loading progress. Opening a new project resets undo history.",
+        "Improved SDK large-map editing and background processing; added line structure APIs, multilingual routes, React/Vue integration and automatic asset deployment."
+      ],
+      "items_ja": [
+        "駅名の位置・方向と地図レイヤー名の翻訳を修正。",
+        "駅の所属路線をプロパティの先頭へ移動し、大規模地図での切り離しと文字置換を高速化。",
+        "距離・運賃にカスタム通貨と一括入力を追加。",
+        "自動保存を追加。既定で3分ごとに変更を保存。",
+        "プロパティと概要画面を簡素化し、プロパティ検索を追加。",
+        "Chrome でのファイル読み込みを修正し、進捗表示を改善。新しいプロジェクトを開くと取り消し履歴をリセット。",
+        "SDK の大規模地図編集とバックグラウンド処理を改善。路線構造 API、多言語経路案内、React/Vue 対応、自動リソース配置を追加。"
+      ]
+    },
+    {
+      "version": "0.2.783",
+      "date": "2026-11-13",
+      "build": 871,
+      "items": [
+        "重整工具箱入口与分组，为每项工具添加简短说明。",
+        "优化线路与车站样式编辑器的图层操作、手机预览和草稿恢复。"
+      ],
+      "items_en": [
+        "Reorganized toolbox navigation and groups, with a short description for every tool.",
+        "Improved layer controls, mobile previews and draft recovery in line and station style editors."
+      ],
+      "items_ja": [
+        "ツールボックスの入口と分類を整理し、各ツールに短い説明を追加。",
+        "路線・駅スタイル編集のレイヤー操作、モバイルプレビュー、下書き再開を改善。"
+      ]
+    },
+    {
+      "version": "0.2.778",
+      "date": "2026-11-07",
+      "build": 860,
+      "items": [
+        "修复相邻车站或节点处于不同图层时，部分对象的点击被邻近对象抢占、无法选中的问题。",
+        "修复在线路上双击插入节点或插入车站后，启用对象分层的地图中新增对象无法再次选中的问题。",
+        "改善延长线路形成换乘，以及车站、整线和框选移动后的响应；减少新建文字和注释时的整图重算。"
+      ],
+      "items_en": [
+        "Fixed nearby stations or nodes on different layers intercepting clicks intended for another node.",
+        "Fixed newly inserted path nodes and stations becoming unselectable on maps with object layers, including nodes added by double-clicking.",
+        "Improved responsiveness after extending lines to form transfers and moving stations, lines or selections; reduced map-wide recalculation when adding text and notes."
+      ],
+      "items_ja": [
+        "異なるレイヤーの隣接する駅やノードがクリックを奪い、一部を選択できない問題を修正。",
+        "オブジェクトレイヤーを使用した地図で、ダブルクリックなどで路線に挿入したノードや駅を再選択できない問題を修正。",
+        "乗換を作成する路線延長や駅・路線・選択範囲の移動後の応答を改善。テキストや注釈の追加時の地図全体の再計算を削減。"
+      ]
+    },
+    {
+      "version": "0.2.775",
+      "date": "2026-11-06",
+      "build": 853,
+      "items": [
+        "重新设计本地恢复：默认单选恢复，批量清理单独管理，改善副本信息、搜索与手机布局。",
+        "精简英语和日语工具栏名称，避免文字换行，保持工具栏宽度不变。",
+        "改善大地图下车站、文字等对象拖动的对齐查询，减少无关标记更新和分层文字拖动时的整图重绘。"
+      ],
+      "items_en": [
+        "Redesigned local recovery with single-copy selection, separate bulk management, clearer copy details, search and mobile layout.",
+        "Shortened English and Japanese toolbar labels to keep them on one line without widening the toolbar.",
+        "Improved alignment queries when dragging stations, text and other objects on large maps, reducing unrelated marker updates and full-map repaints for layered text."
+      ],
+      "items_ja": [
+        "ローカル復元を刷新。単一コピーの選択と一括管理を分け、コピー情報・検索・モバイル表示を改善。",
+        "英語・日本語のツール名を短くし、ツールバーの幅を変えずに1行で表示。",
+        "大規模地図で駅・テキストなどをドラッグする際の整列検索を改善し、無関係なマーカー更新とレイヤー付きテキストの地図全体の再描画を削減。"
+      ]
+    },
+    {
+      "version": "0.2.773",
+      "date": "2026-11-05",
+      "build": 849,
+      "items": [
+        "改善大型地图的绘线、车站放置及拖动延长响应，减少无关对象和界面的重复更新。",
+        "新增三次曲线走线，支持独立调整两端方向和控制柄长度；二次、三次曲线均可跟随节点转向。",
+        "坐标、缩放等界面读数使用系统默认字体；拖动车站远离后，自动站簇在松手前即时解除。",
+        "地图文字默认使用等线，英文使用 Arial；界面保留系统字体。",
+        "修复打开工具箱时浮动的线路图内容面板消失的问题。",
+        "修复缩小地图后未命名车站无法选中的问题；改善大型地图的对象拖动和站名编辑响应。 站名拖动支持双向八方向对齐，节点与方向吸附开关分别生效。 修复拖动中按修饰键会意外结束拖动的问题。",
+        "完善编辑器的搜索标题、关键词和分享摘要，支持中、英、日文。"
+      ],
+      "items_en": [
+        "Improved line drawing, station placement and extension dragging on large maps by reducing unrelated updates.",
+        "Added cubic curves with independent endpoint directions and handle lengths; quadratic and cubic curves can follow node directions.",
+        "Coordinates and zoom readouts use system fonts; automatic station clusters split immediately while dragging stations apart.",
+        "Map text defaults to DengXian with Arial for Latin characters; the interface retains system fonts.",
+        "Keep the floating map contents panel visible when opening the toolbox.",
+        "Fixed selection of unnamed stations in zoomed-out maps and improved object dragging and station-name editing on large maps. Station names snap in all eight directions, with independent node and alignment switches. Modifier keys no longer unexpectedly end an active drag.",
+        "Improved the editor’s search title, keywords and sharing summaries in Chinese, English and Japanese."
+      ],
+      "items_ja": [
+        "大規模地図の路線描画・駅配置・延長ドラッグの応答を改善し、無関係な更新を削減。",
+        "3次曲線を追加し、両端の方向とハンドル長を個別に調整可能に。2次・3次曲線はノードの方向にも追従できます。",
+        "座標・ズーム表示をシステムフォントに統一。駅を離してドラッグすると、指を離す前に自動駅クラスターを解除。",
+        "地図の既定フォントを等線、英字を Arial に変更。画面はシステムフォントを維持。",
+        "ツールボックスを開くとフローティングの地図内容パネルが消える問題を修正。",
+        "縮小表示で無名の駅を選択できない問題を修正し、大規模地図でのオブジェクトのドラッグと駅名編集の応答を改善。 駅名ドラッグの8方向への吸着に対応し、ノード吸着と方向揃えを個別に切り替えられます。 ドラッグ中に修飾キーを押すと操作が終了してしまう問題を修正。",
+        "エディターの検索タイトル・キーワード・共有用の概要を中国語・英語・日本語で整備。"
+      ]
+    },
+    {
+      "version": "0.2.767",
+      "date": "2026-11-04",
+      "build": 831,
+      "items": [
+        "新增渐变颜色，支持线路、区间和填充图形。"
+      ],
+      "items_en": [
+        "Added gradient colors for lines, intervals and filled shapes."
+      ],
+      "items_ja": [
+        "路線・区間・塗りつぶし図形にグラデーションを追加。"
+      ]
+    },
+    {
+      "version": "0.2.765",
+      "date": "2026-10-28",
+      "build": 825,
+      "items": [
+        "支持调整填充对象和绘制形状的不透明度。",
+        "对象图层改为数字设置，保留上移、下移、置顶和置底；地图图层恢复原有布局。",
+        "优化绘制形状时的吸附对齐。",
+        "延长时仅显示蓝色预览，支持右键转向；修复预览偏差和上一段自动转向的问题。",
+        "地图设置默认展开。",
+        "地名生成支持自定义中英文前后缀、中文字数和避开已有站名，一次最多生成 100 个。"
+      ],
+      "items_en": [
+        "Added opacity controls for filled objects and shape drawing.",
+        "Object layers now use numbers, with move up/down and front/back actions. Map layers return to their original layout.",
+        "Improved snapping while drawing shapes.",
+        "Extensions show only a blue preview and support right-click to turn. Fixed preview mismatches and previous segments changing direction.",
+        "Map settings now expand by default.",
+        "Place names support custom Chinese and English affixes, Chinese name length and avoiding existing station names, with up to 100 results."
+      ],
+      "items_ja": [
+        "塗りつぶし対象と図形作成に不透明度の調整を追加。",
+        "対象のレイヤーを数値設定に変更。上下移動・最前面・最背面は引き続き利用でき、地図レイヤーは元の配置に復元。",
+        "図形描画時の吸着を改善。",
+        "路線延長中は青いプレビューのみを表示し、右クリックで方向を変更可能。プレビューのずれと、直前の区間が勝手に曲がる問題を修正。",
+        "地図設定を初期状態で展開。",
+        "地名生成に中英の接頭辞・接尾辞、中国語名の文字数、既存駅名の重複回避を追加。一度に最大100件生成できます。"
+      ]
+    },
+    {
+      "version": "0.2.757",
+      "date": "2026-10-27",
+      "build": 798,
+      "items": [
+        "内容与属性面板支持拖动、浮动和停靠，并记住布局。",
+        "修复拖动对象时的残影与闪烁，改善大图编辑性能。"
+      ],
+      "items_en": [
+        "Content and property panels can be moved, floated or docked, with their layout remembered.",
+        "Fixed ghosting and flickering during object drags and improved editing performance on large maps."
+      ],
+      "items_ja": [
+        "内容・プロパティパネルの移動、フローティング、固定に対応し、配置を記憶。",
+        "対象をドラッグした際の残像・ちらつきを修正し、大規模地図の編集性能を改善。"
+      ]
+    },
+    {
+      "version": "0.2.756",
+      "date": "2026-10-25",
+      "build": 790,
+      "items": [
+        "修复拖动线路标识时，背后出现闪烁副本的问题。",
+        "框选矩形随选中对象一起移动，取消拖动可恢复原位。",
+        "修复手机简洁编辑中选中对象后属性按钮消失、无法展开属性的问题。",
+        "简洁编辑点击形状工具即可打开小选择卡片，选好类型后直接绘制；绘制时使用十字指针，尺寸等参数可按需展开，关闭后保留输入。",
+        "减少大选区绘制、属性与工具面板的重复计算，改善大图导入后的操作响应。"
+      ],
+      "items_en": [
+        "Fixed flickering duplicate line badges during dragging.",
+        "Selection rectangles now move with selected objects and return to their original position when dragging is cancelled.",
+        "Fixed the properties button disappearing after selecting an object in compact editing on phones.",
+        "In compact editing, clicking the shape tool opens a small picker so you can choose a shape and draw. Shape drawing uses a crosshair cursor. Size and other drawing settings remain available on demand, with input preserved when closed.",
+        "Reduced repeated work in large selections, properties and tool panels to improve responsiveness after importing large maps."
+      ],
+      "items_ja": [
+        "路線ラベルのドラッグ中に背後で複製がちらつく問題を修正。",
+        "選択範囲の枠が対象と一緒に移動し、ドラッグをキャンセルすると元の位置に戻ります。",
+        "スマートフォンのシンプル編集で、対象を選ぶと属性ボタンが消えて開けなくなる問題を修正。",
+        "シンプル編集で図形ツールを押すと小さな選択カードが開き、種類を選んですぐ描画できます。図形の描画中は十字カーソルを表示。サイズなどの設定は必要なときに開け、閉じても入力は保持されます。",
+        "大きな選択範囲の描画・属性・ツールパネルの重複処理を減らし、大規模地図の読み込み後の応答を改善。"
+      ]
+    },
+    {
+      "version": "0.2.751",
+      "date": "2026-10-22",
+      "build": 779,
+      "items": [
+        "网页嵌入支持精确显示查询路线的乘车区间与步行连接，并可定位、清除路线；新增车站、线路和图层的快捷创建与批量编辑接口。"
+      ],
+      "items_en": [
+        "Embedded maps can show exact journey sections and walking connections, fit or clear a route, and create or batch-edit stations, lines and layers through simpler APIs."
+      ],
+      "items_ja": [
+        "埋め込み地図で経路の乗車区間と徒歩接続を正確に表示し、経路全体の表示・解除に対応。駅・路線・レイヤーの作成と一括編集用の簡単な API を追加。"
+      ]
+    },
+    {
+      "version": "0.2.750",
+      "date": "2026-10-21",
+      "build": 776,
+      "items": [
+        "选中线路后，可直接从属性面板或画布浮动栏添加线路标识。",
+        "提供可嵌入网页的 Railability SDK，支持交互、高亮、数据修改和插件，缩放与拖动沿用编辑器体验；左下角显示紧凑版权署名，开发教程和示例支持自选 RAILX 文件。"
+      ],
+      "items_en": [
+        "Select a line to add a line badge directly from its properties or the floating toolbar.",
+        "Added an embeddable Railability SDK with interaction, highlighting, data editing and plugins. Zooming and panning use the editor’s behavior, with compact attribution, a developer tutorial and examples that open local RAILX files."
+      ],
+      "items_ja": [
+        "路線を選択すると、属性パネルやフローティングツールバーから路線ラベルを直接追加できます。",
+        "Web ページに組み込める Railability SDK を追加。操作、強調表示、データ編集、プラグインに対応し、ズームと移動はエディターと同じ操作感に統一。小さな著作権表示、開発チュートリアル、RAILX ファイルを選べるサンプルを用意。"
+      ]
+    },
+    {
+      "version": "0.2.747",
+      "date": "2026-10-20",
+      "build": 763,
+      "items": [
+        "改善大量站簇地图的加载与拖动响应，减少复杂线路样式更新时的重复计算。",
+        "版权与第三方说明新增 第三方依赖许可概览、使用组件及完整原文，支持下载；桌面与移动版补充各平台依赖。",
+        "修复记住浏览模式后重新进入编辑器时，本地恢复窗口无法点击、关闭或恢复项目的问题。"
+      ],
+      "items_en": [
+        "Improved loading and dragging on maps with many station clusters, and reduced repeated work when updating layered line styles.",
+        "Copyright and third-party notices now include a dependency license overview, the components using each license, full texts and a download, with platform dependencies included in desktop and mobile builds.",
+        "Fixed unresponsive local recovery controls when reopening the editor with browse mode remembered."
+      ],
+      "items_ja": [
+        "駅グループが多い地図の読み込みとドラッグの応答を改善し、複数レイヤーの路線スタイル更新時の重複計算を削減。",
+        "著作権と第三者に関する説明に 依存関係のライセンス概要、使用コンポーネント、原文を追加。ダウンロードに対応し、デスクトップ版とモバイル版には各環境の依存関係も収録。",
+        "閲覧モードを記憶した状態で再起動した際、ローカル復元画面を操作・終了できない問題を修正。"
+      ]
+    },
+    {
+      "version": "0.2.745",
+      "date": "2026-10-19",
+      "build": 756,
+      "items": [
+        "修复桌面窄窗口切换简洁编辑后地图消失、顶部菜单越界，以及英文和日文属性页中名称字段位置错误的问题。",
+        "平板沿用桌面工作台的工具栏、内容列表与属性面板，窄窗口按需展开内容列表；横竖屏及分屏切换后仍可正常开合面板。",
+        "手机以地图为主，项目操作合并到一个菜单，绘图工具保留为一排；选工具即可绘制，参数与对象属性按需展开，关闭面板即可返回地图。",
+        "移动端输入时保持地图和底栏稳定，改善主、副站名切换时的放大和跳动；颜色和样式编辑适配软键盘。",
+        "线路标识支持全局默认圆角半径、单独调整和恢复跟随全局。",
+        "版本号与 Build 编号独立管理；打开由更高 Build 生成的地图或样式包时提示兼容性风险。"
+      ],
+      "items_en": [
+        "Fixed disappearing maps in compact editing, off-screen menus in narrow desktop windows, and misplaced name fields in English and Japanese inspectors.",
+        "Tablets share the desktop toolbars, contents and inspector. Narrow windows open contents on demand, and panels remain usable after rotation and split-window changes.",
+        "Phones put the map first with a single project menu and one drawing strip. Choose a tool to draw immediately, open settings and object properties when needed, and close panels to return to the map.",
+        "Mobile input keeps the map and bottom navigation stable, with less zooming and jumping between primary and secondary names. Color and style editing better supports on-screen keyboards.",
+        "Line badges support a global default corner radius, individual overrides and restoring the global default.",
+        "Version and Build numbers are now independent. Opening maps or style packages from a newer Build shows a compatibility warning."
+      ],
+      "items_ja": [
+        "デスクトップの狭いウィンドウでシンプル編集に切り替えると地図が消える問題、メニューのはみ出し、英語・日本語の属性パネルで名前欄の位置が誤る問題を修正。",
+        "タブレットはデスクトップと同じツールバー、内容一覧、属性パネルを使用。狭いウィンドウでは内容一覧を必要なときに開き、画面回転や分割表示の切替後もパネルを開閉できます。",
+        "スマートフォンは地図を優先し、プロジェクト操作を一つのメニュー、描画ツールを一列に集約。ツール選択ですぐに描画し、設定や属性は必要なときに開いて、パネルを閉じると地図に戻れます。",
+        "モバイル入力中の地図と下部ナビゲーションを維持し、主・副駅名切替時の拡大とずれを改善。色・スタイル編集のソフトウェアキーボードへの対応を改善。",
+        "路線ラベルの角丸半径に全体の既定値、個別設定、既定値に戻す操作を追加。",
+        "バージョン番号と Build 番号を独立して管理。新しい Build で作成された地図やスタイルパッケージを開く際に互換性の注意を表示。"
+      ]
+    },
+    {
+      "version": "0.2.735",
+      "date": "2026-10-18",
+      "build": 735,
+      "items": [
+        "升级 RAILX 格式，优化保存和图片占用，新增文件恢复功能；不再支持旧版 RAILX。",
+        "新增 GeoJSON 导入和原生 JSON 导出，修复样式包导入及选区项目提取。",
+        "道路支持主副名称显示；绘线可直接连接已有线路。",
+        "未填充的路径须点击“调整”后才能拖动，减少误操作。",
+        "新增显示方案和分组显隐，完善选区组合、缩放与批量改色。",
+        "改善大图导入与批量操作，减少版本更新时的重复下载。"
+      ],
+      "items_en": [
+        "Upgraded RAILX storage with improved saving, shared image storage and file recovery. Older RAILX files are no longer supported.",
+        "Added GeoJSON import and native JSON export. Fixed style package import and selection extraction.",
+        "Roads can display primary and secondary names. New paths can connect directly to existing ones.",
+        "Unfilled paths require Adjust before dragging to prevent accidental moves.",
+        "Added display presets and group visibility controls. Improved selection combinations, scaling and batch colors.",
+        "Improved large-map imports and batch editing, and reduced downloads when updating."
+      ],
+      "items_ja": [
+        "RAILX の保存と画像容量を改善し、ファイル復元を追加。旧版 RAILX は非対応。",
+        "GeoJSON 読み込みとネイティブ JSON 出力を追加。スタイルの読み込みと範囲抽出を修正。",
+        "道路の主副名称表示に対応。描画中に既存の路線へ直接接続可能に。",
+        "誤移動を防ぐため、塗りつぶしのないパスは「調整」からドラッグ。",
+        "表示プリセットとグループの表示切替を追加。選択範囲の組み合わせ・拡大縮小・一括色変更を改善。",
+        "大規模地図の読み込みと一括操作を改善し、更新時の再ダウンロードを削減。"
+      ]
+    },
+    {
+      "version": "0.2.710",
+      "date": "2026-10-17",
+      "build": 710,
+      "items": [
+        "新增道路绘制和八种常用形状，支持填色与变换。",
+        "统一颜色选择器，新增 JR、港铁与东京地铁样式模板。",
+        "主副文本支持对齐、横排和竖排。",
+        "路径支持拖动、等比缩放及精确位移。",
+        "改善触屏面板、浮动工具栏和选择轮廓。",
+        "减少大图站名输入和批量编辑的卡顿。"
+      ],
+      "items_en": [
+        "Added road drawing and eight shapes with fill and transform controls.",
+        "Unified the color picker and added JR, MTR and Tokyo Metro style templates.",
+        "Primary and secondary text support alignment and horizontal or vertical layouts.",
+        "Paths support dragging, proportional scaling and precise offsets.",
+        "Improved touch panels, floating controls and selection outlines.",
+        "Reduced delays when editing station names and making batch changes on large maps."
+      ],
+      "items_ja": [
+        "道路描画と図形8種を追加。塗りつぶしと変形に対応。",
+        "色選択を統一し、JR・MTR・東京メトロのスタイルテンプレートを追加。",
+        "主副テキストの位置揃え・横書き・縦書きに対応。",
+        "パスのドラッグ、縦横比を保った拡大縮小、移動量の数値入力に対応。",
+        "タッチ操作のパネル、フローティング操作、選択輪郭を改善。",
+        "大規模地図の駅名入力と一括編集の遅延を軽減。"
+      ]
+    },
+    {
+      "version": "0.2.672",
+      "date": "2026-10-16",
+      "build": 672,
+      "items": [
+        "路线查询的避开线路列表支持搜索、多选和清空，切换工具保留选择。"
+      ],
+      "items_en": [
+        "Excluded route lines can be searched, selected in bulk and cleared; selections survive tool switching."
+      ],
+      "items_ja": [
+        "経路検索の除外路線に検索・複数選択・解除を追加。ツール切替後も選択を保持。"
+      ]
+    },
+    {
+      "version": "0.2.671",
+      "date": "2026-10-15",
+      "build": 671,
+      "items": [
+        "完善线路与区间批量编辑，站名表支持主副名称、多行粘贴和整批撤销。",
+        "新增任意角度折线，保留吸附与方向约束。",
+        "新增对象搜索定位，支持拖入 SVG 图标和 PNG／JPEG 图片。",
+        "优化书签、文件名输入和小窗口布局，更新内置铁路图标。"
+      ],
+      "items_en": [
+        "Improved batch editing for lines and sections, with primary/secondary station names, multirow paste and batch undo.",
+        "Added free-angle polylines with snapping and direction constraints.",
+        "Added object search and navigation, plus drag-and-drop SVG icons and PNG/JPEG images.",
+        "Refined bookmarks, filename fields and small-window layouts, and updated the railway icon."
+      ],
+      "items_ja": [
+        "路線・区間の一括編集を改善。駅名表は主副名称、複数行貼り付け、一括取り消しに対応。",
+        "自由角度の折れ線を追加。吸着と方向制約も利用可能。",
+        "オブジェクトの検索・移動と、SVG アイコン・PNG／JPEG 画像のドロップに対応。",
+        "ブックマーク、ファイル名欄、小窓の配置を改善し、内蔵鉄道アイコンを更新。"
+      ]
+    },
+    {
+      "version": "0.2.654",
+      "date": "2026-10-01",
+      "build": 654,
+      "items": [
+        "移动端属性和样式面板可调高度，改善横屏布局与触控操作。"
+      ],
+      "items_en": [
+        "Mobile property and style panels are resizable, with improved landscape layouts and touch controls."
+      ],
+      "items_ja": [
+        "モバイルの属性・スタイルパネルをサイズ調整可能にし、横画面とタッチ操作を改善。"
+      ]
+    },
+    {
+      "version": "0.2.630",
+      "date": "2026-09-30",
+      "build": 630,
+      "items": [
+        "新增简洁编辑模式，记住工作模式并保留草稿。",
+        "完善折线和地形圆角，整理绘线设置与预览。",
+        "图片和图标支持画布缩放、旋转与精确调整。",
+        "样式包支持按类型筛选，改善导入预览。",
+        "改善语言切换提示与手机窄屏布局。"
+      ],
+      "items_en": [
+        "Added compact editing with a remembered work mode and preserved drafts.",
+        "Improved polyline and terrain corners, drawing settings and previews.",
+        "Images and icons can be resized, rotated and adjusted precisely on the canvas.",
+        "Style packages can be filtered by type, with improved import previews.",
+        "Improved language-switch notices and narrow mobile layouts."
+      ],
+      "items_ja": [
+        "シンプル編集モードを追加。作業モードを記憶し、下書きを保持。",
+        "折れ線・地形の角丸、描画設定、プレビューを改善。",
+        "画像・アイコンのキャンバス上での拡大縮小、回転、数値調整に対応。",
+        "スタイルパッケージの種類別絞り込みと読み込みプレビューを改善。",
+        "言語切替の通知とスマートフォンの狭い画面での配置を改善。"
+      ]
+    },
+    {
+      "version": "0.2.610",
+      "date": "2026-09-29",
+      "build": 610,
+      "items": [
+        "新增使用教程、视图书签和本地备份管理。",
+        "支持线路车站编号、换乘分色和跟随线路颜色的站点样式。",
+        "样式编辑支持撤销重做、拖动预览和按来源包筛选。",
+        "新增多页矢量 PDF 和自动图例，改善导出速度与字体支持。",
+        "路线查询支持顺序途经，以及避开车站和线路。",
+        "右键或长按画布可添加便签，并在卡片内编辑、删除。",
+        "修复手机放站，改善新建、菜单和窄屏操作。"
+      ],
+      "items_en": [
+        "Added a getting-started guide, view bookmarks and local backup controls.",
+        "Added station numbering, interchange colors and station styles that follow line colors.",
+        "Style editing supports undo/redo, draggable previews and source-package filters.",
+        "Added multipage vector PDF and automatic legends, with faster exports and improved font support.",
+        "Route queries support ordered stops and excluded stations or lines.",
+        "Right-click or long-press the canvas to add sticky notes, then edit or delete them in place.",
+        "Fixed station placement on phones and improved new-map, menu and narrow-screen workflows."
+      ],
+      "items_ja": [
+        "使い方ガイド、表示ブックマーク、ローカルバックアップ管理を追加。",
+        "駅番号、乗換駅の色分け、路線色に合わせた駅スタイルに対応。",
+        "スタイル編集の取り消し・やり直し、プレビューのドラッグ、元パッケージ別の絞り込みに対応。",
+        "複数ページのベクター PDF と自動凡例を追加。出力速度とフォント対応を改善。",
+        "経路検索で経由駅の順序と、避ける駅・路線を指定可能に。",
+        "キャンバスの右クリック・長押しで付箋を追加し、その場で編集・削除。",
+        "スマートフォンでの駅配置を修正し、新規作成・メニュー・狭い画面の操作を改善。"
+      ]
+    },
+    {
+      "version": "0.2.565",
+      "date": "2026-09-28",
+      "build": 565,
+      "items": [
+        "样式和引用列表支持搜索、分页，导入后可直接编辑或应用。",
+        "减少大图首次文字输入的等待。",
+        "新增资源用量统计，整合站名、引用、连接和里程检查。"
+      ],
+      "items_en": [
+        "Search and paginate styles and references, then edit or apply imported styles directly.",
+        "Reduced delays on the first text edit in large maps.",
+        "Added resource usage statistics and unified name, reference, connection and mileage checks."
+      ],
+      "items_ja": [
+        "スタイルと参照の検索・ページ分割に対応。読み込み後に直接編集・適用可能。",
+        "大規模地図で最初に文字を入力する際の待ち時間を短縮。",
+        "リソース使用量を追加し、駅名・参照・接続・距離の確認を統合。"
+      ]
+    },
+    {
+      "version": "0.2.554",
+      "date": "2026-09-27",
+      "build": 554,
+      "items": [
+        "新增英文、日文界面，语言偏好保存在本机。",
+        "新增 .rails 样式包，支持预览、多选导入导出和重名处理。",
+        "共享样式可查看引用并定位，新增查找替换。",
+        "改善主副文本编辑、大图文本响应和窄屏区间选择。"
+      ],
+      "items_en": [
+        "Added English and Japanese interfaces with a locally saved language preference.",
+        "Added .rails style packages with previews, multiple selection and duplicate-name handling.",
+        "Shared styles list and locate references; added Find and replace.",
+        "Improved primary/secondary text editing, large-map text responsiveness and narrow-screen section selection."
+      ],
+      "items_ja": [
+        "英語・日本語の画面を追加。言語設定を端末に保存。",
+        ".rails スタイルパッケージを追加。プレビュー、複数選択での入出力、重名処理に対応。",
+        "共有スタイルの参照確認・移動と、検索・置換を追加。",
+        "主副テキスト編集、大規模地図の文字入力、狭い画面での区間選択を改善。"
+      ]
+    },
+    {
+      "version": "0.2.530",
+      "date": "2026-09-26",
+      "build": 530,
+      "items": [
+        "选区可提取为 RAILX 项目，保留区段、样式和里程。",
+        "支持将 RAILX 导入当前项目，自选位置并整体撤销。"
+      ],
+      "items_en": [
+        "Extract selections as RAILX projects with sections, styles and mileage preserved.",
+        "Import RAILX into the current project, choose its position and undo the import in one step."
+      ],
+      "items_ja": [
+        "範囲選択を RAILX プロジェクトとして抽出し、区間・スタイル・距離を保持。",
+        "現在の図に RAILX を読み込み、配置場所を指定して一括取り消し可能に。"
+      ]
+    },
+    {
+      "version": "0.2.525",
+      "date": "2026-09-23",
+      "build": 525,
+      "items": [
+        "社区协作支持草稿恢复、冲突核对、历史版本和只读协作者。",
+        "新增浏览模式和编辑注释，切换模式可继续原有编辑。",
+        "支持单个或批量移层，新增文本图层与提取工具。",
+        "关联文件保存可检测外部修改，本地恢复支持搜索、下载和批量清理。",
+        "新增历史更新日志，改善大图处理、导出和界面布局。"
+      ],
+      "items_en": [
+        "Community collaboration supports draft recovery, conflict review, version history and read-only collaborators.",
+        "Added browsing mode and editing notes; switching modes preserves ongoing work.",
+        "Move individual or selected objects between layers; added a text layer and extraction tools.",
+        "Linked-file saves detect external changes; local recovery supports search, download and batch cleanup.",
+        "Added release history and improved large-map processing, exports and layouts."
+      ],
+      "items_ja": [
+        "共同編集に下書き復元、競合確認、変更履歴、閲覧専用メンバーを追加。",
+        "閲覧モードと編集用の注釈を追加。モードを切り替えても編集を継続可能。",
+        "単体・一括のレイヤー移動、テキストレイヤー、抽出ツールを追加。",
+        "関連ファイルの外部変更を検出。ローカル復元の検索・ダウンロード・一括削除に対応。",
+        "更新履歴を追加し、大規模地図の処理、出力、画面配置を改善。"
+      ]
+    },
+    {
+      "version": "0.2.501",
+      "date": "2026-09-22",
+      "build": 501,
+      "items": [
+        "新增本地恢复、关联文件保存及图层排序合并。",
+        "优化名称编辑与项目加载。"
+      ],
+      "items_en": [
+        "Added local recovery, linked-file saving, and layer reordering and merging.",
+        "Improved name editing and project loading."
+      ],
+      "items_ja": [
+        "ローカル復元、関連ファイルへの保存、レイヤーの並べ替え・結合を追加。",
+        "名前の編集とプロジェクトの読み込みを改善。"
+      ]
+    }
+  ]
+}
