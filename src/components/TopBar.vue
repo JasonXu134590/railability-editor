@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { VlAlert, VlBadge, VlButton, VlDivider, VlDropdown, VlIconButton, VlInput, VlProgress, VlSelect, VlSwitch, VlTitleBar, type DropdownItem } from '@valance-ui/vue'
+import { VlAlert, VlAccordion, VlBadge, VlButton, VlDivider, VlDropdown, VlIconButton, VlInput, VlProgress, VlSelect, VlSwitch, VlTitleBar, type DropdownItem } from '@valance-ui/vue'
 import BrandMark from '@/components/BrandMark.vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import type { EditorStore } from '@/core/editorStore'
@@ -20,6 +20,9 @@ const editingTitle = ref(false)
 const exportOpen = ref(false)
 const exportSettings = ref<HTMLElement>()
 useModalFocus(() => exportOpen.value, exportSettings)
+const moreFileActionsOpen = ref(false)
+const moreFileActionsRef = ref<HTMLElement>()
+useModalFocus(() => moreFileActionsOpen.value, moreFileActionsRef)
 const exporting = ref<'png' | 'svg'>()
 const exportProgress = ref<number>()
 const exportError = ref('')
@@ -43,7 +46,7 @@ const recoveryItems = computed(() => [
 const exchangeItems = computed(() => [
   ...items([['merge', '导入合并'], ['extract', '局部提取']]).map(item => ({ ...item, disabled: !editing.value || busy.value })),
   ...(store.developer.value ? [{ id: 'export-source-json', label: t('导出 RAILX 源 JSON'), disabled: !info.value }] : []),
-  { id: 'converter', label: t('通过 x2railx 转换项目'), disabled: busy.value || saving.value },
+  { id: 'converter', label: t('导入其他编辑器项目'), disabled: busy.value || saving.value },
 ])
 const fileUtilities = computed(() => [
   divider('exchange-divider'), ...exchangeItems.value,
@@ -81,27 +84,58 @@ const editItems = computed(() => [
 ])
 const modeOptions = computed(() => modes.map(([value, label]) => ({ value, label: t(label) })))
 const modeLabel = computed(() => modeOptions.value.find(option => option.value === mode.value)?.label)
-const mobileFileItems = computed<DropdownItem[]>(() => [
-  ...projectItems.value,
-  { id: 'export-options', label: t('导出'), icon: 'download', disabled: !info.value },
-  divider('mode-divider'),
-  ...modeOptions.value.map(option => ({
-    id: 'mode:' + option.value,
-    label: option.label,
-    icon: option.value === mode.value ? 'check' : undefined,
+const mobilePrimaryProjectItems = computed(() =>
+  items([['new', '新建地图'], ['open', '打开 RAILX'], ['save', '保存 RAILX']]).map(item => ({
+    ...item, disabled: busy.value || saving.value || (item.id !== 'open' && !editing.value),
   })),
-  ...fileUtilities.value,
-  divider('help-divider'),
-  { id: 'commands', label: t('命令面板') },
-  ...helpItems.value,
+)
+const mobileLinkedProjectItems = computed(() =>
+  items([
+    ...(canLinkOpen ? [['open-linked', '打开并关联本地文件'] as [string, string]] : []),
+    ...(canLinkSave ? [['save-linked', '另存并关联本地文件'] as [string, string]] : []),
+  ]).map(item => ({
+    ...item, disabled: busy.value || saving.value || (!item.id.startsWith('open') && !editing.value),
+  })),
+)
+const mobileExchangeItems = computed(() => [
+  ...items([['merge', '导入合并'], ['extract', '局部提取']]).map(item => ({ ...item, disabled: !editing.value || busy.value })),
+  ...(store.developer.value ? [{ id: 'export-source-json', label: t('导出 RAILX 源 JSON'), disabled: !info.value }] : []),
 ])
+const mobileMoreSections = computed(() => [
+  ...(mobileLinkedProjectItems.value.length ? [{ title: '本地关联', items: mobileLinkedProjectItems.value }] : []),
+  { title: '导入与提取', items: mobileExchangeItems.value },
+  { title: '备份与恢复', items: recoveryItems.value },
+  { title: '其他', items: [{ id: 'commands', label: t('命令面板'), disabled: false }, { id: 'about', label: t('关于'), disabled: false }] },
+])
+const mobileFileItems = computed<DropdownItem[]>(() => {
+  const nextMode = modeOptions.value.find(option => option.value !== mode.value)
+  return [
+    ...mobilePrimaryProjectItems.value,
+    { id: 'export-options', label: t('导出'), icon: 'download', disabled: !info.value },
+    { id: 'converter', label: t('导入其他编辑器项目'), disabled: busy.value || saving.value },
+    divider('mode-divider'),
+    ...(nextMode ? [{ id: 'mode:' + nextMode.value, label: nextMode.label }] : []),
+    { id: 'more-file-actions', label: t('更多文件操作') },
+    divider('help-divider'),
+    ...items([['preferences', '偏好设置'], ['help', '帮助']]),
+  ]
+})
 
 function fileAction(id: string) {
   const workspaceMode = modes.find(([value]) => id === 'mode:' + value)?.[0]
   if (workspaceMode) mode.value = workspaceMode
   else if (id === 'export-options') openExport()
+  else if (id === 'more-file-actions') moreFileActionsOpen.value = true
   else emit('action', id)
 }
+
+function moreFileAction(id: string) {
+  moreFileActionsOpen.value = false
+  if (id === 'about') emit('about')
+  else emit('action', id)
+}
+
+watch(() => mobile, value => { if (!value) moreFileActionsOpen.value = false })
 
 watch(name, value => { if (!editingTitle.value) draft.value = value })
 watch([store.generation, () => info.value?.revision], () => { exportController?.abort() })
@@ -264,5 +298,17 @@ function exportDialog(id: string) {
       <VlButton variant="secondary" :loading="exporting === 'svg'" :disabled="!!exporting" @click="exportImage('svg')">{{ t('导出 SVG') }}</VlButton>
       <VlButton variant="primary" :loading="exporting === 'png'" :disabled="!!exporting || !validPngScale(scale)" @click="exportImage('png')">{{ t('导出 PNG') }}</VlButton>
     </template>
+  </EditorDialog>
+  <EditorDialog :open="moreFileActionsOpen" :title="t('更多文件操作')" width="380px" @close="moreFileActionsOpen = false">
+    <div ref="moreFileActionsRef" class="mobile-file-more" tabindex="-1">
+      <VlAccordion v-for="section in mobileMoreSections" :key="section.title" class="panel-section" bordered :default-open="true" :title="t(section.title)">
+        <div class="panel-section-body mobile-file-more-list">
+          <VlButton v-for="item in section.items" :key="item.id" variant="outline" shape="rect" block class="mobile-file-more-btn"
+            :disabled="item.disabled" @click="moreFileAction(item.id)">
+            {{ item.label }}
+          </VlButton>
+        </div>
+      </VlAccordion>
+    </div>
   </EditorDialog>
 </template>

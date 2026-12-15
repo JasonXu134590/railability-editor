@@ -1,21 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
-import { VlButton, VlCard, VlDivider, VlIconButton, VlInput } from '@valance-ui/vue'
+import { VlButton, VlDivider, VlIconButton } from '@valance-ui/vue'
 import type { JsonObject, RailMap } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'
 import { hatchValue, normalizeHatch } from '@/core/styleHatch'
 
 type PreviewBg = 'auto' | 'light' | 'dark' | 'checker'
-type PreviewDrag = { pointer: number; index: number; x: number; y: number; deltaX: number; deltaY: number; moved: boolean }
+type PreviewDrag = {
+  pointer: number
+  index: number
+  x: number
+  y: number
+  deltaY: number
+  moved: boolean
+}
 
 const props = defineProps<{
   visible: boolean
-  pathKind: boolean
   layers: JsonObject[]
-  fallbackLayers?: JsonObject[]
   hiddenIndices?: ReadonlySet<number>
   activeIndex: number
   drawBase: boolean
+  baseLineWidth?: number
   defaultLineColor: string
   canvasBackground: string
   map?: RailMap | null
@@ -36,18 +42,13 @@ const preview = ref<HTMLCanvasElement>()
 const previewBg = ref<PreviewBg>('auto')
 const previewLineColor = ref('')
 const previewStraight = ref(false)
-const previewZoomed = ref(false)
-const splitCount = ref<2 | 3 | 4>(2)
-const sampleText = ref('')
 const dragging = ref(false)
+const dragReadout = ref('')
 const previewSwatches = ['', '#16a34a', '#2563eb', '#dc2626', '#ea580c', '#374151'] as const
-const splitPalette = ['#2563eb', '#16a34a', '#ea580c'] as const
 
-const hasSplitMode = computed(() => !props.pathKind && displayLayers.value.some(l => l.fillMode === 'split' || l.strokeMode === 'split'))
-const activeIsCode = computed(() => {
-  if (props.pathKind) return false
-  const shape = String(props.layers[props.activeIndex]?.shape ?? '')
-  return shape === 'lineCode' || shape === 'stationNumber' || shape === 'stationCode'
+const baseLineWidth = computed(() => {
+  const w = Number(props.baseLineWidth)
+  return Number.isFinite(w) && w > 0 ? w : 14
 })
 
 let previewDrag: PreviewDrag | undefined
@@ -55,24 +56,35 @@ let previewFrame = 0
 let drawPreview: (() => void) | undefined
 let cachedCtx: CanvasRenderingContext2D | null = null
 let cachedSize = { width: 0, height: 0 }
-const svgImages = new Map<string, HTMLImageElement>()
 
 const previewNumber = (input: unknown, fallback: number) => Number.isFinite(Number(input)) ? Number(input) : fallback
 const offsetValue = (value: number) => Math.round(value * 100) / 100
 
-const displayLayers = computed(() => props.layers.length ? props.layers : props.fallbackLayers ?? [])
+const compiledLayers = computed(() => {
+  const unitWidth = baseLineWidth.value
+  return props.layers.map(layer => {
+    const hatch = hatchValue(layer.hatch)
+    const paint = hatch && normalizeHatch(hatch)
+    const dash = String(layer.dash ?? '').trim().split(/[ ,]+/).filter(Boolean)
+      .map(Number).filter(value => Number.isFinite(value) && value >= 0).map(value => value * unitWidth)
+    return { hatch: paint ? JSON.stringify(paint) : undefined, dash }
+  })
+})
 
-// Precompute hatch JSON strings and parsed dash arrays only when layers change,
-// avoiding per-frame allocations during 60fps pointer drags.
-const compiledLayers = computed(() => displayLayers.value.map(layer => {
-  const hatch = hatchValue(layer.hatch)
-  const paint = hatch && normalizeHatch(hatch)
-  const dash = props.pathKind
-    ? String(layer.dash ?? '').trim().split(/[ ,]+/).filter(Boolean)
-        .map(Number).filter(value => Number.isFinite(value) && value >= 0).map(value => value * 8)
-    : []
-  return { hatch: paint ? JSON.stringify(paint) : undefined, dash }
-}))
+function parallelPoints(points: [number, number][], offset: number): [number, number][] {
+  if (!offset || points.length < 2) return points
+  const normal = (a: [number, number], b: [number, number]): [number, number] => {
+    const d = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), 1e-12)
+    return [-(b[1] - a[1]) / d, (b[0] - a[0]) / d]
+  }
+  return points.map((p, i) => {
+    const before = i > 0 ? normal(points[i - 1], p) : normal(p, points[1])
+    const after = i + 1 < points.length ? normal(p, points[i + 1]) : before
+    const denom = 1 + before[0] * after[0] + before[1] * after[1]
+    const scale = denom > 0.25 ? offset / denom : offset / 2
+    return [p[0] + (before[0] + after[0]) * scale, p[1] + (before[1] + after[1]) * scale]
+  })
+}
 
 function linePreviewOffset(x: number) {
   if (previewStraight.value) return 0
@@ -80,9 +92,8 @@ function linePreviewOffset(x: number) {
   return 10 - 20 * along
 }
 
-function previewOffsets(layer: JsonObject, dx: number, dy: number): JsonObject {
-  if (props.pathKind) return { offset: offsetValue(previewNumber(layer.offset, 0) + dy) }
-  return { x: offsetValue(previewNumber(layer.x, 0) + dx), y: offsetValue(previewNumber(layer.y, 0) + dy) }
+function previewOffsets(layer: JsonObject, drag: PreviewDrag): JsonObject {
+  return { offset: offsetValue(previewNumber(layer.offset, 0) + drag.deltaY) }
 }
 
 function schedulePreview() {
@@ -93,32 +104,25 @@ function schedulePreview() {
   })
 }
 
-function previewZoom() {
-  return !props.pathKind && previewZoomed.value ? 1.6 : 1
-}
-
 function beginPreview(event: PointerEvent) {
   const canvas = preview.value
   if (!canvas || event.button !== 0 || !event.isPrimary || previewDrag || !props.layers.length) return
   const bounds = canvas.getBoundingClientRect()
-  const zoom = previewZoom()
-  const x = (event.clientX - bounds.left - bounds.width / 2) / zoom
-  const y = (event.clientY - bounds.top - bounds.height / 2) / zoom
-  const layers = props.layers
+  const x = event.clientX - bounds.left - bounds.width / 2
+  const y = event.clientY - bounds.top - bounds.height / 2
   let index = -1
-  for (let i = 0; i < layers.length; i++) {
+  for (let i = 0; i < props.layers.length; i++) {
     if (props.hiddenIndices?.has(i)) continue
-    const layer = layers[i]
-    const width = props.pathKind ? 8 * previewNumber(layer.width, 1) : previewNumber(layer.width, 26)
-    const height = previewNumber(layer.height, 26)
-    const hit = props.pathKind
-      ? Math.abs(y - previewNumber(layer.offset, 0) - linePreviewOffset(x)) <= Math.max(7, width / 2)
-      : Math.abs(x - previewNumber(layer.x, 0)) <= width / 2 + 4 && Math.abs(y - previewNumber(layer.y, 0)) <= height / 2 + 4
-    if (hit) { index = i; break }
+    const layer = props.layers[i]
+    const width = baseLineWidth.value * previewNumber(layer.width, 1)
+    if (Math.abs(y - previewNumber(layer.offset, 0) - linePreviewOffset(x)) <= Math.max(7, width / 2)) {
+      index = i
+      break
+    }
   }
   if (index < 0) return
   emit('update:activeIndex', index)
-  previewDrag = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, deltaX: 0, deltaY: 0, moved: false }
+  previewDrag = { pointer: event.pointerId, index, x: event.clientX, y: event.clientY, deltaY: 0, moved: false }
   dragging.value = true
   canvas.focus({ preventScroll: true })
   canvas.setPointerCapture(event.pointerId)
@@ -128,11 +132,16 @@ function beginPreview(event: PointerEvent) {
 function movePreview(event: PointerEvent) {
   const drag = previewDrag
   if (!drag || drag.pointer !== event.pointerId) return
-  const zoom = previewZoom()
-  drag.deltaX = (event.clientX - drag.x) / zoom
-  drag.deltaY = (event.clientY - drag.y) / zoom
+  drag.deltaY = event.clientY - drag.y
   drag.moved ||= Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 3
-  if (drag.moved) schedulePreview()
+  if (drag.moved) {
+    const layer = props.layers[drag.index]
+    if (layer) {
+      const next = previewOffsets(layer, drag)
+      dragReadout.value = `${t('偏移')} ${next.offset}`
+    }
+    schedulePreview()
+  }
 }
 
 function finishPreview(event?: PointerEvent, cancelled = false) {
@@ -142,8 +151,9 @@ function finishPreview(event?: PointerEvent, cancelled = false) {
   if (event && !cancelled) movePreview(event)
   previewDrag = undefined
   dragging.value = false
+  dragReadout.value = ''
   const layer = props.layers[drag.index]
-  if (layer && drag.moved && !cancelled) emit('applyOffsets', previewOffsets(layer, drag.deltaX, drag.deltaY))
+  if (layer && drag.moved && !cancelled) emit('applyOffsets', previewOffsets(layer, drag))
   if (canvas?.hasPointerCapture(drag.pointer)) canvas.releasePointerCapture(drag.pointer)
   schedulePreview()
 }
@@ -156,25 +166,21 @@ function previewKey(event: KeyboardEvent) {
     return
   }
   const layer = props.layers[props.activeIndex]
-  const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
-  if (!layer || !delta || previewDrag || (props.pathKind && delta[1] === 0)) return
+  const deltaY = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+  if (!layer || !deltaY || previewDrag) return
   event.preventDefault()
   event.stopPropagation()
   const step = event.shiftKey ? 10 : 1
-  emit('applyOffsets', previewOffsets(layer, delta[0] * step, delta[1] * step))
+  emit('applyOffsets', previewOffsets(layer, { pointer: -1, index: props.activeIndex, x: 0, y: 0, deltaY: deltaY * step, moved: true }))
 }
 
 function cycleBg() {
   previewBg.value = previewBg.value === 'auto' ? 'light' : previewBg.value === 'light' ? 'dark' : previewBg.value === 'dark' ? 'checker' : 'auto'
 }
 
-function cycleSplitCount() {
-  splitCount.value = splitCount.value === 2 ? 3 : splitCount.value === 3 ? 4 : 2
-}
-
 watch(preview, (canvas, _, cleanup) => {
   cachedCtx = canvas ? canvas.getContext('2d') : null
-  if (!canvas) { previewDrag = undefined; dragging.value = false; cachedSize = { width: 0, height: 0 }; return }
+  if (!canvas) { previewDrag = undefined; dragging.value = false; dragReadout.value = ''; cachedSize = { width: 0, height: 0 }; return }
   const updateSize = () => {
     const rect = canvas.getBoundingClientRect()
     cachedSize = { width: rect.width, height: rect.height }
@@ -186,54 +192,32 @@ watch(preview, (canvas, _, cleanup) => {
   cleanup(() => { observer.disconnect(); cachedCtx = null })
 })
 
-const accentToken = ref(getComputedStyle(document.documentElement).getPropertyValue('--accent-primary').trim() || '#2563eb')
-const accentObserver = new MutationObserver(() => {
-  const next = getComputedStyle(document.documentElement).getPropertyValue('--accent-primary').trim()
-  if (next && next !== accentToken.value) accentToken.value = next
+const themeTokens = ref({
+  accent: getComputedStyle(document.documentElement).getPropertyValue('--accent-primary').trim() || '#2563eb',
 })
-accentObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette', 'data-accent', 'style'] })
-onBeforeUnmount(() => accentObserver.disconnect())
+const tokenObserver = new MutationObserver(() => {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-primary').trim() || '#2563eb'
+  if (accent !== themeTokens.value.accent) themeTokens.value = { accent }
+})
+tokenObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette', 'data-accent', 'style'] })
+onBeforeUnmount(() => tokenObserver.disconnect())
 
 watchEffect(clean => {
   const canvas = preview.value
   const visible = props.visible
-  if (!canvas || !visible) {
-    if (!canvas) svgImages.clear()
-    return
-  }
+  if (!canvas || !visible) return
   const layers = props.layers
-  const display = displayLayers.value
   const compiled = compiledLayers.value
-  const path = props.pathKind
   const active = props.activeIndex
   const lineColor = previewLineColor.value || props.defaultLineColor
   const bgMode = previewBg.value
   const background = bgMode === 'light' ? '#ffffff' : bgMode === 'dark' ? '#1e2428' : props.canvasBackground
   const straight = previewStraight.value
-  const zoomed = !path && previewZoomed.value
-  const splits = splitCount.value
-  const customSample = sampleText.value.trim()
   const hidden = props.hiddenIndices
   const instance = props.map
   const drawBase = props.drawBase
-  const accentColor = accentToken.value
-
-  const sources = new Set<string>()
-  if (!path) {
-    for (const layer of display) {
-      const source = layer.svg
-      if (layer.shape !== 'svg' || typeof source !== 'string' || !source.trim() || source.length > 256 * 1024) continue
-      sources.add(source)
-      if (svgImages.has(source)) continue
-      const image = new Image()
-      image.onload = schedulePreview
-      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'))
-      svgImages.set(source, image)
-    }
-  }
-  for (const source of svgImages.keys()) {
-    if (!sources.has(source)) svgImages.delete(source)
-  }
+  const lineWidth = baseLineWidth.value
+  const accentColor = themeTokens.value.accent
 
   drawPreview = () => {
     const context = cachedCtx ?? (cachedCtx = canvas.getContext('2d'))
@@ -264,140 +248,56 @@ watchEffect(clean => {
           context.fillRect(tx, ty, tile, tile)
         }
       }
-    } else if (bgMode !== 'auto') {
+    } else {
       context.fillStyle = background
       context.fillRect(0, 0, widthCss, heightCss)
     }
 
     const centerX = widthCss / 2
     const centerY = heightCss / 2
-    const drawLine = (y: number) => {
+    const basePoints: [number, number][] = straight
+      ? [[24, centerY], [widthCss - 24, centerY]]
+      : [[24, centerY + 10], [centerX - 20, centerY + 10], [centerX + 8, centerY - 10], [widthCss - 24, centerY - 10]]
+    const drawLine = (offset: number) => {
+      const pts = parallelPoints(basePoints, offset)
       context.beginPath()
-      if (straight) {
-        context.moveTo(24, y)
-        context.lineTo(widthCss - 24, y)
-      } else {
-        context.moveTo(24, y + 10)
-        context.lineTo(centerX - 20, y + 10)
-        context.lineTo(centerX + 8, y - 10)
-        context.lineTo(widthCss - 24, y - 10)
-      }
+      context.moveTo(pts[0][0], pts[0][1])
+      for (let i = 1; i < pts.length; i++) context.lineTo(pts[i][0], pts[i][1])
       context.stroke()
     }
 
-    if (path && drawBase) {
+    if (drawBase) {
       context.globalAlpha = 1
       context.strokeStyle = lineColor
-      context.lineWidth = 8
+      context.lineWidth = lineWidth
       context.lineCap = 'butt'
+      context.lineJoin = 'round'
       context.setLineDash([])
-      drawLine(centerY)
+      drawLine(0)
     }
 
-    for (let index = display.length - 1; index >= 0; index--) {
+    for (let index = layers.length - 1; index >= 0; index--) {
       if (hidden?.has(index)) continue
-      const source = display[index]
+      const source = layers[index]
       const drag = previewDrag
-      const layer = drag?.moved && drag.index === index ? { ...source, ...previewOffsets(source, drag.deltaX, drag.deltaY) } : source
+      const layer = drag?.moved && drag.index === index ? { ...source, ...previewOffsets(source, drag) } : source
       context.globalAlpha = Math.max(0, Math.min(1, previewNumber(layer.opacity, 1)))
-      const width = Math.max(0.1, Math.min(widthCss, path ? 8 * previewNumber(layer.width, 1) : previewNumber(layer.width, 26)))
-      if (path) {
-        const y = centerY + previewNumber(layer.offset, 0)
-        context.strokeStyle = layer.colorMode === 'line' ? lineColor : layer.colorMode === 'background' ? background : String(layer.color || lineColor)
-        const hatch = compiled[index]?.hatch
-        if (hatch) instance?.applyEditorDraftHatch(context, hatch)
-        context.lineWidth = width
-        context.lineCap = layer.cap === 'square' || layer.cap === 'butt' ? layer.cap : 'round'
-        context.setLineDash(compiled[index]?.dash ?? [])
-        drawLine(y)
-        if (layers.length > 1 && index === active) {
-          context.setLineDash([])
-          context.globalAlpha = 1
-          context.fillStyle = accentColor
-          context.fillRect(centerX - 4, y - 4, 8, 8)
-        }
-      } else {
-        const height = Math.max(0.1, Math.min(heightCss, previewNumber(layer.height, 26)))
-        context.save()
-        if (zoomed) {
-          context.translate(centerX, centerY)
-          context.scale(1.6, 1.6)
-          context.translate(previewNumber(layer.x, 0), previewNumber(layer.y, 0))
-        } else {
-          context.translate(centerX + previewNumber(layer.x, 0), centerY + previewNumber(layer.y, 0))
-        }
-        context.rotate(previewNumber(layer.rotation, 0) * Math.PI / 180)
-        const noFill = layer.fillMode === 'none'
-        const noStroke = layer.strokeMode === 'none'
-        const makeSplitGradient = () => {
-          const grad = context.createLinearGradient(-width / 2, 0, width / 2, 0)
-          const colors = [lineColor, ...splitPalette.slice(0, splits - 1)]
-          for (let s = 0; s < colors.length; s++) {
-            const start = s / colors.length
-            const end = (s + 1) / colors.length
-            grad.addColorStop(start, colors[s])
-            grad.addColorStop(end, colors[s])
-          }
-          return grad
-        }
-        const fill = layer.fillMode === 'split' ? makeSplitGradient() : layer.fillMode === 'line' ? lineColor : String(layer.fill || '#ffffff')
-        const stroke = layer.strokeMode === 'split' ? makeSplitGradient() : layer.strokeMode === 'line' ? lineColor : String(layer.stroke || '#252525')
-        const weight = noStroke ? 0 : Math.max(0, previewNumber(layer.strokeWidth, 2))
-        context.fillStyle = fill
-        context.strokeStyle = stroke
-        if (weight > 0) context.lineWidth = weight
-        context.beginPath()
-        if (layer.shape === 'svg') {
-          const image = typeof layer.svg === 'string' && svgImages.get(layer.svg)
-          if (image && image.complete && image.naturalWidth) context.drawImage(image, -width / 2, -height / 2, width, height)
-        } else if (layer.shape === 'lineCode' || layer.shape === 'stationNumber' || layer.shape === 'stationCode') {
-          const fontSize = Math.max(1, previewNumber(layer.fontSize, 12))
-          const fontFamily = String(layer.font || '').trim() || 'system-ui'
-          context.font = `${previewNumber(layer.weight, 400)} ${fontSize}px ${fontFamily}`
-          const vertical = layer.textOrientation === 'vertical'
-          const align = String(layer.align || 'center')
-          const sample = customSample || (layer.shape === 'lineCode' ? 'JY' : layer.shape === 'stationNumber' ? '01' : 'JY01')
-          if (vertical) {
-            const chars = [...sample]
-            const step = fontSize * 1.05
-            const totalH = step * Math.max(0, chars.length - 1)
-            const startY = align === 'start' || align === 'left' ? -height / 2 + fontSize * 0.5
-              : align === 'end' || align === 'right' ? height / 2 - fontSize * 0.5 - totalH
-              : -totalH / 2
-            context.textAlign = 'center'
-            context.textBaseline = 'middle'
-            chars.forEach((ch, ci) => {
-              const cy = startY + ci * step
-              if (weight > 0) context.strokeText(ch, 0, cy, width)
-              if (!noFill) context.fillText(ch, 0, cy, width)
-            })
-          } else {
-            context.textAlign = align === 'start' || align === 'left' ? 'left' : align === 'end' || align === 'right' ? 'right' : 'center'
-            context.textBaseline = 'middle'
-            const tx = align === 'start' || align === 'left' ? -width / 2 : align === 'end' || align === 'right' ? width / 2 : 0
-            if (weight > 0) context.strokeText(sample, tx, 0, width)
-            if (!noFill) context.fillText(sample, tx, 0, width)
-          }
-        } else if (layer.shape === 'diamond') {
-          context.moveTo(0, -height / 2)
-          context.lineTo(width / 2, 0)
-          context.lineTo(0, height / 2)
-          context.lineTo(-width / 2, 0)
-          context.closePath()
-        } else if (layer.shape === 'roundedRect') {
-          context.roundRect(-width / 2, -height / 2, width, height, Math.max(0, Math.min(height / 2, width / 2, previewNumber(layer.radius, 0))))
-        } else {
-          context.ellipse(0, 0, width / 2, height / 2, 0, 0, Math.PI * 2)
-        }
-        if (!noFill) context.fill()
-        if (weight > 0) context.stroke()
-        if (layers.length > 1 && index === active) {
-          context.globalAlpha = 1
-          context.strokeStyle = accentColor
-          context.lineWidth = 1
-          context.strokeRect(-width / 2 - 4, -height / 2 - 4, width + 8, height + 8)
-        }
-        context.restore()
+      const layerWidth = previewNumber(layer.width, 1)
+      if (layerWidth <= 0 || context.globalAlpha <= 0) continue
+      const offset = previewNumber(layer.offset, 0)
+      context.strokeStyle = layer.colorMode === 'line' ? lineColor : layer.colorMode === 'background' ? background : String(layer.color || lineColor)
+      const hatch = compiled[index]?.hatch
+      if (hatch) instance?.applyEditorDraftHatch(context, hatch)
+      context.lineWidth = Math.max(0.2, Math.min(widthCss, lineWidth * layerWidth))
+      context.lineCap = layer.cap === 'round' || layer.cap === 'square' || layer.cap === 'butt' ? layer.cap : 'butt'
+      context.lineJoin = 'round'
+      context.setLineDash(compiled[index]?.dash ?? [])
+      drawLine(offset)
+      if (layers.length > 1 && index === active) {
+        context.setLineDash([])
+        context.globalAlpha = 1
+        context.fillStyle = accentColor
+        context.fillRect(centerX - 4, centerY + offset - 4, 8, 8)
       }
     }
   }
@@ -413,40 +313,32 @@ watchEffect(clean => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(previewFrame)
   previewFrame = 0
-  svgImages.clear()
 })
 </script>
 
 <template>
-  <VlCard class="style-preview-card" padding="sm" bordered>
+  <div class="style-stage-wrap">
     <div class="style-preview-stage" :class="{ 'is-dragging': dragging }">
       <canvas ref="preview" class="style-preview" tabindex="0" :aria-label="t('预览')" @keydown="previewKey"
         @pointerdown="beginPreview" @pointermove="movePreview" @pointerup="finishPreview($event)"
         @pointercancel="finishPreview($event, true)" @lostpointercapture="finishPreview($event, true)"></canvas>
-      <span class="style-preview-hint" aria-hidden="true">{{ t('拖动调整位置 · 方向键微调') }}</span>
+      <span v-if="dragReadout" class="style-preview-readout" aria-live="polite">{{ dragReadout }}</span>
     </div>
-    <div class="style-preview-toolbar">
+
+    <div class="style-preview-bar">
       <div class="style-preview-actions">
         <VlIconButton size="xs" icon="rail-undo" :disabled="!canUndo" :aria-label="t('撤销样式修改')" :title="t('撤销样式修改')" @click="emit('undo')" />
         <VlIconButton size="xs" icon="rail-redo" :disabled="!canRedo" :aria-label="t('重做样式修改')" :title="t('重做样式修改')" @click="emit('redo')" />
         <VlDivider orientation="vertical" class="style-toolbar-sep" />
-        <VlButton size="xs" variant="ghost" icon="reset" :disabled="!hasCurrent" @click="emit('resetPosition')">{{ t('重置位置') }}</VlButton>
+        <VlIconButton size="xs" icon="reset" :disabled="!hasCurrent" :aria-label="t('重置位置')" :title="t('重置位置')" @click="emit('resetPosition')" />
         <VlButton size="xs" variant="ghost" :icon="previewBg === 'light' ? 'sun' : previewBg === 'dark' ? 'moon' : previewBg === 'checker' ? 'grid' : 'monitor'"
           :active="previewBg !== 'auto'" @click="cycleBg">
-          {{ t(previewBg === 'light' ? '浅色背景' : previewBg === 'dark' ? '深色背景' : previewBg === 'checker' ? '透明网格' : '画布背景') }}
+          {{ t(previewBg === 'light' ? '浅色' : previewBg === 'dark' ? '深色' : previewBg === 'checker' ? '网格' : '画布') }}
         </VlButton>
-        <VlButton v-if="pathKind" size="xs" variant="ghost" :icon="previewStraight ? 'minus' : 'curve'"
+        <VlButton size="xs" variant="ghost" :icon="previewStraight ? 'minus' : 'curve'"
           :active="previewStraight" @click="previewStraight = !previewStraight">
           {{ t(previewStraight ? '直线' : '折线') }}
         </VlButton>
-        <template v-else>
-          <VlButton size="xs" variant="ghost" :active="previewZoomed" @click="previewZoomed = !previewZoomed">
-            {{ previewZoomed ? t('放大') : '1:1' }}
-          </VlButton>
-          <VlButton v-if="hasSplitMode" size="xs" variant="ghost" active @click="cycleSplitCount">
-            {{ t('{0} 线等分', splitCount) }}
-          </VlButton>
-        </template>
       </div>
       <div class="color-presets style-preview-swatches" role="group" :aria-label="t('预览线路色')">
         <VlButton v-for="swatch in previewSwatches" :key="swatch || 'default'" variant="outline" size="xs" class="color-preset-btn"
@@ -456,7 +348,5 @@ onBeforeUnmount(() => {
           @click="previewLineColor = swatch" />
       </div>
     </div>
-    <VlInput v-if="activeIsCode" v-model="sampleText" size="sm" clearable
-      :aria-label="t('预览示例文字')" :placeholder="t('自定义预览文字（仅预览）')" />
-  </VlCard>
+  </div>
 </template>

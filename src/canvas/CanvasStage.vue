@@ -192,7 +192,10 @@ function stopZoomDrag() {
   zoomSliderFrame = 0
   const targetZoom = pendingSliderZoom
   pendingSliderZoom = undefined
-  if (!zoomDragging.value) return
+  if (!zoomDragging.value) {
+    if (targetZoom !== undefined) map.value?.setZoom(targetZoom)
+    return
+  }
   zoomDragging.value = false
   window.removeEventListener('pointerup', stopZoomDrag)
   window.removeEventListener('pointercancel', stopZoomDrag)
@@ -247,7 +250,6 @@ const modeItems = [
   ['select', '选择', 'rail-select', 'V'], ['pan', '拖动视图', 'rail-pan', 'H'], ['box', '框选', 'rail-box-select', ''],
 ] as const
 const modeOptions = computed(() => modeItems
-  .filter(([value]) => !(mobile && value === 'pan'))
   .map(([value, label, icon, key]) => ({
     value, icon, label: t(value === 'pan' ? '拖动' : label), ariaLabel: t(label),
     title: key ? t(label) + ' (' + key + ')' : t(label),
@@ -417,6 +419,7 @@ const selectionActions = [
 
 watch(map, (instance, _, cleanup) => {
   detach?.()
+  detach = undefined
   mouseAnglePreviewing.value = false
   if (instance) {
     const saved = loadSavedViewAngles()
@@ -1023,7 +1026,7 @@ function filePicked(event: Event) {
 }
 
 onMounted(() => { if (host.value) void store.mount(host.value) })
-onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); store.destroy() })
+onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detach = undefined; store.destroy() })
 </script>
 
 <template>

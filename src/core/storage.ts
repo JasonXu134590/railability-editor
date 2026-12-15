@@ -9,12 +9,12 @@ export interface SnapSettings {
   grid: boolean
 }
 
-export interface AutosaveSettings {
+interface AutosaveSettings {
   enabled: boolean
   intervalSeconds: number
 }
 
-export interface BrowserBookmark {
+interface BrowserBookmark {
   id: string
   name: string
   x: number
@@ -37,7 +37,7 @@ type StoredRecoveryRecord = Omit<RecoveryRecord, 'blob'> & { blob?: Blob; bytes?
 
 const MODE_KEY = 'railx.workspaceMode'
 const SNAP_KEY = 'railx.snap'
-const DEV_KEY = 'railx.developerMode'
+export const DEV_KEY = 'railx.developerMode'
 const AUTOSAVE_KEY = 'railx.autosave'
 const PANEL_WIDTHS_KEY = 'railx.editorPanelWidths'
 const IDB_NAME = 'railability-next-recovery'

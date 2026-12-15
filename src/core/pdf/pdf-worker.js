@@ -8,7 +8,6 @@ self.onmessage=async({data})=>{
    if(!scene)throw Error('PDF scene unavailable');
    scene.ops.push(...data.ops);return;
   }
-  if(data.scene)scene=data.scene;
   if(!scene)throw Error('PDF scene unavailable');
   let warning;
   const blob=await vectorPdf(scene,data.plan,new URL(data.fontBase),progress=>self.postMessage({progress}),value=>{warning=value;});

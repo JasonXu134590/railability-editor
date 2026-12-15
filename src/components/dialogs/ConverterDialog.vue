@@ -63,13 +63,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <EditorDialog :open="true" :title="t('通过 x2railx 转换项目')" width="640px"
+  <EditorDialog :open="true" :title="t('导入其他编辑器项目')" :description="t('本服务由 x2railx 提供支持')" width="640px"
     :close-on-backdrop="!pending" @close="!pending && emit('close')">
     <VlProgress v-if="!loaded && !unavailable" indeterminate :aria-label="t('正在加载…')" />
     <VlAlert v-if="unavailable" tone="warning">{{ t('未能连接编辑器与转换器。可以在转换器内选择文件，或打开 x2railx 网站。') }}</VlAlert>
     <iframe ref="frame" class="converter-frame" :src="url.href" :inert="pending" tabindex="0"
       sandbox="allow-scripts allow-same-origin allow-downloads" referrerpolicy="no-referrer"
-      :title="t('通过 x2railx 转换项目')" @load="frameLoaded"></iframe>
+      :title="t('导入其他编辑器项目')" @load="frameLoaded"></iframe>
     <VlAlert v-if="error" tone="danger" role="alert">{{ error }}</VlAlert>
     <template #footer>
       <VlButton variant="secondary" :disabled="pending" @click="openWebsite">{{ t('打开 x2railx 网站') }}</VlButton>

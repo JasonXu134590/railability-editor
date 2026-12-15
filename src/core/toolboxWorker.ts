@@ -1,3 +1,17 @@
+import type { EditorWorkerResults } from '@railability/editor-sdk'
+
+type NetworkContext = Pick<EditorWorkerResults['toolData'], 'project' | 'data'>
+
+export interface ToolboxWorkerRequest {
+  id: number
+  wasmUrl: string
+  tool: string
+  language: string
+  payload: Record<string, unknown>
+  useNetworkContext: boolean
+  networkContext?: NetworkContext
+}
+
 export interface ToolboxField {
   id: string
   label: string
@@ -38,6 +52,7 @@ export interface ToolboxResponse {
 export class ToolboxWorkerClient {
   private worker: Worker | null = null
   private wasmUrl: string
+  private networkContext?: NetworkContext
   private pending = new Map<number, { resolve: (v: ToolboxResponse) => void; reject: (e: Error) => void }>()
   private nextId = 1
 
@@ -63,25 +78,30 @@ export class ToolboxWorkerClient {
       this.pending.clear()
       this.worker?.terminate()
       this.worker = null
+      this.networkContext = undefined
     }
     this.worker.onerror = (err) => failAll(err.message || 'Toolbox worker error')
     this.worker.onmessageerror = () => failAll('Unable to read toolbox worker response')
     return this.worker
   }
 
-  run(tool: string, payload: Record<string, unknown>, language: string): Promise<ToolboxResponse> {
+  run(tool: string, payload: Record<string, unknown>, language: string, networkContext?: NetworkContext): Promise<ToolboxResponse> {
     const worker = this.ensureWorker()
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
       try {
-        worker.postMessage({
+        const request: ToolboxWorkerRequest = {
           id,
           wasmUrl: this.wasmUrl,
           tool,
           language,
           payload,
-        })
+          useNetworkContext: !!networkContext,
+          networkContext: networkContext !== this.networkContext ? networkContext : undefined,
+        }
+        worker.postMessage(request)
+        if (networkContext) this.networkContext = networkContext
       } catch (err) {
         this.pending.delete(id)
         reject(err instanceof Error ? err : new Error(String(err)))
@@ -92,6 +112,7 @@ export class ToolboxWorkerClient {
   destroy(): void {
     this.worker?.terminate()
     this.worker = null
+    this.networkContext = undefined
     for (const entry of this.pending.values()) {
       entry.reject(new Error('Toolbox worker terminated'))
     }

@@ -70,7 +70,8 @@ const localized = (value: unknown): string => {
   return ''
 }
 function entries(entry: Record<string, unknown>): string[] {
-  const value = (locale.value === 'en' ? entry.items_en : locale.value === 'ja' ? entry.items_ja : undefined) ?? entry.changes ?? entry.items ?? entry.notes
+  const translated = { 'zh-TW': entry.items_zh_tw, en: entry.items_en, ja: entry.items_ja }
+  const value = (locale.value === 'zh-CN' ? undefined : translated[locale.value]) ?? entry.changes ?? entry.items ?? entry.notes
   if (Array.isArray(value)) return value.map(localized)
   if (value && typeof value === 'object') {
     const groups = value as Record<string, unknown>
@@ -102,7 +103,7 @@ function entries(entry: Record<string, unknown>): string[] {
       <VlScrollArea ref="scrollArea" class="editor-dialog-scroll about-scroll">
         <div class="editor-dialog-content" tabindex="0">
           <div v-show="tab === 'settings'" class="field-stack">
-            <VlSelect :model-value="preference" :label="t('语言')" :options="options([['auto', '跟随系统'], ['zh-CN', '简体中文'], ['en', 'English'], ['ja', '日本語']])"
+            <VlSelect :model-value="preference" :label="t('语言')" :options="options([['auto', '跟随系统'], ['zh-CN', '简体中文'], ['zh-TW', '繁體中文'], ['en', 'English'], ['ja', '日本語']])"
               @update:model-value="setLanguagePreference($event)" />
             <VlAlert v-if="statusNotice" tone="info">{{ statusNotice }}</VlAlert>
             <VlButton ref="themeEntry" icon="palette" icon-right="chevron-right" variant="secondary" aria-haspopup="dialog"

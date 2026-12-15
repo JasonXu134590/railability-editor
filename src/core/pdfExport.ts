@@ -26,7 +26,7 @@ export function printScale(layout: PrintLayout, width: number, height: number) {
   return Math.min(layout.width * layout.x / width, layout.height * layout.y / height)
 }
 
-export interface PdfSession {
+interface PdfSession {
   hasScene(key: string): boolean
   encode(
     key: string,

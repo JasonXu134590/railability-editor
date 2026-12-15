@@ -1,5 +1,5 @@
 import type { Bounds, EditorEdit, ObjectRef, Point, RailMap, StyleReference } from '@railability/editor-sdk'
-import type { TextPreview } from '@/core/editorStore'
+import type { LabelOffsetPreview, TextPreview } from '@/core/editorStore'
 
 export interface OverlayStroke {
   points: Point[]
@@ -38,6 +38,8 @@ export interface OverlayFrame {
   station?: OverlayFrame['objects']
   nodeDrag?: Point
   stationLabel?: Extract<EditorEdit, { op: 'moveStationLabel' }>
+  labelOffsetPreview?: LabelOffsetPreview
+  stationDraft?: { nodes: { id: number; patch: unknown; name?: string; secondaryName?: string }[]; cluster: boolean }
   textPreview?: TextPreview
   drawing?: { paths: Point[][]; style?: StyleReference; color: string; stationStyle?: StyleReference;
     stations: Float64Array; nextStation?: Point }
@@ -58,7 +60,7 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
   let elevatedColor = initialStyle.getPropertyValue('--bg-elevated').trim() || '#ffffff'
   let textColor = initialStyle.getPropertyValue('--text-primary').trim() || '#111827'
   let borderColor = initialStyle.getPropertyValue('--divider-strong').trim() || 'rgba(0, 0, 0, 0.16)'
-  const guideColor = 'rgba(231, 104, 82, 0.92)'
+  let guideColor = initialStyle.getPropertyValue('--accent-danger').trim() || '#e76852'
   let visible = true
   let suspended = false
   let painted = false
@@ -81,6 +83,8 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
     const elevated = style.getPropertyValue('--bg-elevated').trim() || elevatedColor
     const text = style.getPropertyValue('--text-primary').trim() || textColor
     const border = style.getPropertyValue('--divider-strong').trim() || borderColor
+    const guide = style.getPropertyValue('--accent-danger').trim() || guideColor
+    if (guide !== guideColor) { guideColor = guide; invalidate() }
     if (next !== color || surface !== surfaceColor || elevated !== elevatedColor || text !== textColor || border !== borderColor) {
       color = next
       surfaceColor = surface
@@ -158,9 +162,9 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
       painted = false
     }
     if (!current) { retainDrawingPaths([]); return }
-    const { strokes, markers, pill, box, media, objects, station, stationLabel, textPreview, nodeDrag, drawing } = current
+    const { strokes, markers, pill, box, media, objects, station, stationLabel, labelOffsetPreview, textPreview, nodeDrag, drawing } = current
     retainDrawingPaths(drawing?.paths ?? [])
-    if (!strokes.length && !markers.length && !pill && !box && !media && !objects && !station && !stationLabel && !textPreview && !nodeDrag && !drawing && !debug) return
+    if (!strokes.length && !markers.length && !pill && !box && !media && !objects && !station && !stationLabel && !labelOffsetPreview && !current.stationDraft && !textPreview && !nodeDrag && !drawing && !debug) return
     // Both camera projections are affine. Resolve the transform once per frame
     // to avoid allocating a WASM result for every vertex in the outline.
     const [ox, oy] = map.project([0, 0])
@@ -258,6 +262,7 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
             if (sy < top) top = sy
             else if (sy > bottom) bottom = sy
           }
+          if (stroke.fill) retained.closePath()
           cached = { path: retained, bounds: [left, top, right, bottom] }
           projectedPaths.set(stroke.points, cached)
         } else {
@@ -278,6 +283,7 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
             const [px, py] = stroke.points[i]
             context.lineTo(px0 + pa * px + pc * py, py0 + pb * px + pd * py)
           }
+          if (stroke.fill) context.closePath()
         }
       }
       const retained = cached?.path
@@ -355,10 +361,22 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
     }
     context.restore()
     if (station) drawObjects(station)
+    if (current.stationDraft) {
+      context.save()
+      context.transform(a, b, c, d, ox, oy)
+      map.drawEditorStationPreview(context, current.stationDraft.nodes, current.stationDraft.cluster)
+      context.restore()
+    }
     if (textPreview) {
       context.save()
       context.transform(a, b, c, d, ox, oy)
       map.drawEditorTextPreview(context, textPreview.target, textPreview.text, textPreview.secondaryText)
+      context.restore()
+    }
+    if (labelOffsetPreview) {
+      context.save()
+      context.transform(a, b, c, d, ox, oy)
+      map.drawEditorStationLabelOffset(context, labelOffsetPreview.target.id, labelOffsetPreview.path, labelOffsetPreview.value)
       context.restore()
     }
     if (stationLabel) {

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import BuiltinIconLibrary from './BuiltinIconLibrary.vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { VlButton, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSheet, type IconName } from '@valance-ui/vue'
-import type { Collection, EditorQueryResults, Entity, ObjectRef } from '@railability/editor-sdk'
+import { VlButton, VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSheet, type IconName } from '@valance-ui/vue'
+import type { Collection, EditorQueryResults, Entity, JsonObject, ObjectRef } from '@railability/editor-sdk'
 import { objectKey, type EditorStore } from '@/core/editorStore'
 import { objectLabel } from '@/core/labels'
 import { useModalFocus } from '@/core/modalFocus'
+import { useConfirmation } from '@/core/confirmation'
 import { t } from '@/core/i18n'
 
 const { store, visible, mobile, revealSelection } = defineProps<{
@@ -112,28 +113,67 @@ const results = computed(() => {
     op: 'outlineRows', ...scope.value, limit: pageSize, offset: page.value * pageSize,
   }) : []
 })
+const mediaThumbTick = ref(0)
 const rowItems = computed(() => {
+  void mediaThumbTick.value
   const col = collection.value
+  const kind = categories[category.value].kind
+  const instance = map.value
+  const canToggleLock = col !== 'icons'
   return results.value.map(item => {
     const ref: ObjectRef = { collection: col, id: item.id }
-    const directLock = directlyLocked(item)
-    const baseSub = itemSubtitle(item)
-    const lockNote = directLock ? t('已锁定') : item.effectivelyLocked ? t('随所属对象锁定') : ''
+    const entity = (col === 'icons' || (col === 'annotations' && kind === 'images'))
+      ? (instance?.get(ref) ?? item) : item
+    const directLock = canToggleLock && directlyLocked(entity)
+    const baseSub = itemSubtitle(item, entity)
+    const lockNote = !canToggleLock ? '' : directLock ? t('已锁定') : item.effectivelyLocked ? t('随所属对象锁定') : ''
     const canToggleVisibility = ['paths', 'nodes', 'annotations', 'interchanges', 'groups'].includes(col)
-    const hidden = canToggleVisibility && (item.visible !== undefined ? item.visible === false : map.value?.get(ref)?.visible === false)
+    const hidden = canToggleVisibility && (item.visible !== undefined ? item.visible === false : entity.visible === false)
     const statusNote = [hidden ? t('已隐藏') : '', lockNote].filter(Boolean).join(' · ')
     const subtitle = [baseSub, statusNote].filter(Boolean).join(' · ')
+    let iconPreview: string | null = null
+    let mediaThumbSrc: string | null = null
+    let showMediaFallback = false
+    let label = objectLabel(entity, col)
+    if (col === 'icons') {
+      iconPreview = instance?.inspect({ op: 'iconPreview', id: item.id }) ?? null
+    } else if (col === 'annotations' && kind === 'images') {
+      if (typeof entity.iconId === 'number') {
+        iconPreview = instance?.inspect({ op: 'iconPreview', id: entity.iconId }) ?? null
+        if (!entity.name && !entity.text && !entity.secondaryName) {
+          const iconEntity = instance?.get({ collection: 'icons', id: entity.iconId })
+          if (iconEntity) label = objectLabel(iconEntity, 'icons')
+        }
+      } else if (entity.image) {
+        mediaThumbSrc = instance?.editorMediaImage(item.id)?.src || null
+        showMediaFallback = !mediaThumbSrc
+      }
+    }
     return {
       item,
       ref,
       key: objectKey(ref),
-      label: objectLabel(item, col),
+      label,
       subtitle,
       directLock,
+      canToggleLock,
       hidden,
       canToggleVisibility,
+      iconPreview,
+      mediaThumbSrc,
+      showMediaFallback,
     }
   })
+})
+let mediaThumbRetries = 0
+watch([() => visible, results, outlineRevision], () => { mediaThumbRetries = 0 })
+watch([() => visible, rowItems], ([open, rows], _, onCleanup) => {
+  if (!open || mediaThumbRetries >= 10 || !rows.some(row => row.showMediaFallback)) return
+  const timer = setTimeout(() => {
+    mediaThumbRetries += 1
+    mediaThumbTick.value += 1
+  }, 150)
+  onCleanup(() => clearTimeout(timer))
 })
 const lastClickedKey = ref<string>()
 const rowMenuKey = ref<string>()
@@ -165,7 +205,7 @@ const selectedKeys = store.selectionKeys
 const groupPage = ref(1)
 const groupSearch = ref('')
 const groupCount = computed(() => info.value?.counts.groups ?? 0)
-const groups = computed(() => visible && canvasKind.value && groupCount.value && info.value && map.value
+const groups = computed(() => visible && canvasKind.value && groupCount.value && outlineRevision.value !== undefined && map.value
   ? map.value.list('groups', { text: groupSearch.value, offset: (groupPage.value - 1) * 100, limit: 100 })
   : { items: [] as Entity[], total: 0 })
 const groupPages = computed(() => Math.max(1, Math.ceil(groups.value.total / 100)))
@@ -209,16 +249,16 @@ const total = computed(() => count(categories[category.value]))
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)))
 
 function rowActions(row: typeof rowItems.value[number]): { id: string; label: string; icon: IconName; disabled: boolean }[] {
-  const { item, canToggleVisibility, directLock, hidden } = row
+  const { item, canToggleVisibility, canToggleLock, directLock, hidden } = row
   return [
     ...(canToggleVisibility ? [{
       id: 'visibility', label: t(hidden ? '显示' : '隐藏'),
       icon: hidden ? 'eye-off' : 'eye', disabled: busy.value || item.effectivelyLocked,
     }] : []),
-    {
+    ...(canToggleLock ? [{
       id: 'lock', label: t(directLock ? '解锁' : '锁定'), icon: item.effectivelyLocked ? 'rail-lock' : 'rail-unlock',
       disabled: busy.value || (item.effectivelyLocked && !directLock),
-    },
+    }] : []),
   ]
 }
 function runRowAction(id: string) {
@@ -322,7 +362,15 @@ function selectResults() {
   store.select(map.value.inspect({ op: 'outlineTargets', ...query }).map(id => ({ collection: query.collection, id })))
 }
 
-function itemSubtitle(item: OutlineRow): string {
+const stationUsage = computed(() => visible && collection.value === 'stationStyles' && outlineRevision.value !== undefined
+  ? map.value?.inspect({ op: 'stationStyleUsage' }) : undefined)
+function itemSubtitle(item: OutlineRow, entity: Entity = item): string {
+  if (collection.value === 'stationStyles') {
+    const count = stationUsage.value?.[item.id] ?? 0
+    const settings = store.projectSettings.value
+    const isDefault = settings?.defaultStationStyleId === item.id || settings?.defaultClusterStyleId === item.id
+    return [isDefault ? t('项目默认') : '', count ? t('引用 {0}', count) : isDefault ? '' : t('未使用')].filter(Boolean).join(' · ')
+  }
   if (collection.value === 'paths') {
     const kind = item.kind === 'terrain' ? '地形' : item.kind === 'road' ? '道路' : item.kind === 'segment' ? '普通线段' : '线路'
     const nodes = item.nodeCount
@@ -332,7 +380,22 @@ function itemSubtitle(item: OutlineRow): string {
     return String(item.secondaryName || (item.station ? t('车站') : t('节点')))
   }
   if (collection.value === 'annotations') {
-    return String(item.secondaryText || '')
+    const secondary = String(entity.secondaryText || '')
+    if (categories[category.value].kind === 'images') {
+      const kindTag = entity.basemap === true ? t('底图') : entity.iconId != null ? t('图标') : entity.image ? t('图片') : ''
+      return [kindTag, secondary].filter(Boolean).join(' · ')
+    }
+    return secondary
+  }
+  if (collection.value === 'icons') {
+    if (entity.builtin === true) return t('内置')
+    const pkg = entity.stylePackage as JsonObject | undefined
+    if (pkg && typeof pkg === 'object') {
+      const label = typeof pkg.name === 'string' && pkg.name.trim() ? pkg.name.trim()
+        : typeof pkg.packageName === 'string' && pkg.packageName.trim() ? pkg.packageName.trim() : ''
+      if (label) return label
+    }
+    return t('自定义')
   }
   return ''
 }
@@ -349,6 +412,38 @@ function directlyLocked(item: Entity) {
 function startAddingGroup() {
   addingGroup.value = true
   draftName.value = ''
+}
+
+const confirm = useConfirmation()
+
+async function pruneUnusedStationStyles() {
+  const instance = map.value
+  if (!instance || busy.value) return
+  const allItems: Entity[] = []
+  let offset = 0
+  for (;;) {
+    const batch = instance.list('stationStyles', { limit: 200, offset })
+    allItems.push(...batch.items)
+    offset += batch.items.length
+    if (!batch.items.length || offset >= batch.total) break
+  }
+  const settings = instance.getRoot('settings')
+  const unused = allItems.filter(item =>
+    !item.locked &&
+    settings.defaultStationStyleId !== item.id &&
+    settings.defaultClusterStyleId !== item.id &&
+    instance.inspect({ op: 'styleReferences', station: true, id: item.id }).length === 0,
+  )
+  if (!unused.length) return
+  const ok = await confirm({
+    title: t('清理未使用的车站样式？'),
+    description: t('将删除 {0} 个未被引用的车站样式（支持撤销）', unused.length),
+    accept: t('清理'),
+    danger: true,
+  })
+  if (!ok) return
+  await store.perform(cur => cur.edit(unused.map(item => ({ op: 'remove' as const, target: { collection: 'stationStyles', id: item.id } }))))
+  store.invalidateStyleCatalog()
 }
 
 async function addGroup() {
@@ -402,6 +497,8 @@ async function addGroup() {
           <VlButton size="xs" :active="multi" :aria-pressed="multi" @click="multi = !multi">{{ t('多选') }}</VlButton>
           <VlButton v-if="total && canvasKind" size="xs" :disabled="busy || filtering"
             :title="t('选择全部匹配结果，包含未显示的结果')" @click="selectResults">{{ t('选择结果') }}</VlButton>
+          <VlButton v-if="collection === 'stationStyles' && total" size="xs" variant="ghost" icon="trash" :disabled="busy"
+            @click="pruneUnusedStationStyles">{{ t('清理未使用') }}</VlButton>
           <VlButton v-if="selection.length" size="xs" @click="store.select([])">{{ t('清除选择') }}</VlButton>
         </div>
       </div>
@@ -423,6 +520,9 @@ async function addGroup() {
                 class="outline-name" @click="chooseRow(rowIndex, $event)"
                 @dblclick="locate(row.ref)">
                 <span v-if="collection === 'paths'" class="line-color-bar" :style="{ backgroundColor: String(row.item.color || '#64748b') }"></span>
+                <span v-else-if="row.iconPreview" class="outline-thumb" aria-hidden="true" v-html="row.iconPreview"></span>
+                <span v-else-if="row.mediaThumbSrc" class="outline-thumb is-media" aria-hidden="true"><img :src="row.mediaThumbSrc" alt=""></span>
+                <span v-else-if="row.showMediaFallback" class="outline-thumb is-fallback" aria-hidden="true"><VlIcon name="rail-media" :size="14" /></span>
                 <span class="outline-name-body">
                   <span class="outline-label">{{ row.label }}</span>
                   <small v-if="row.subtitle" class="outline-meta">{{ row.subtitle }}</small>
@@ -436,10 +536,10 @@ async function addGroup() {
                 :disabled="busy || !!store.drawingCount.value" @click="placeIcon(row.item.id)" />
               <VlIconButton v-else size="sm" morph-on-hover icon="rail-locate" :title="t('定位')" :aria-label="t('定位')"
                 @click="locate(row.ref)" />
-              <VlIconButton v-if="mobile" class="outline-more" icon="more-horizontal" size="sm" surface="transparent" :title="t('更多操作')"
+              <VlIconButton v-if="mobile && rowActions(row).length" class="outline-more" icon="more-horizontal" size="sm" surface="transparent" :title="t('更多操作')"
                 :aria-label="t('更多操作') + ' · ' + row.label" aria-haspopup="dialog" :aria-expanded="rowMenuKey === row.key"
                 @click="rowMenuKey = row.key" />
-              <VlIconButton v-else size="sm" morph-on-hover :icon="row.item.effectivelyLocked ? 'rail-lock' : 'rail-unlock'"
+              <VlIconButton v-else-if="!mobile && row.canToggleLock" size="sm" morph-on-hover :icon="row.item.effectivelyLocked ? 'rail-lock' : 'rail-unlock'"
                 :title="t(row.directLock ? '解锁' : '锁定')" :aria-label="t(row.directLock ? '解锁' : '锁定')"
                 :active="row.item.effectivelyLocked" :aria-pressed="row.item.effectivelyLocked"
                 :disabled="busy || (row.item.effectivelyLocked && !row.directLock)"

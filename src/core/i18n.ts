@@ -2,23 +2,27 @@ import { ref, shallowRef } from 'vue'
 import type { Locale } from '@railability/editor-sdk'
 import { configureLocale, useLocale } from '@valance-ui/vue'
 
-export type LanguagePreference = 'auto' | Locale
+type LanguagePreference = 'auto' | Locale
 
 const STORAGE_KEY = 'railx.language'
-const SUPPORTED: Locale[] = ['zh-CN', 'en', 'ja']
+const SUPPORTED: Locale[] = ['zh-CN', 'zh-TW', 'en', 'ja']
 
 const languageChangeNotices: Record<Locale, string> = {
   'zh-CN': '已切换界面语言为简体中文。',
+  'zh-TW': '已將介面語言切換為繁體中文。',
   en: 'Interface language switched to English.',
   ja: 'インターフェース言語を日本語に切り替えました。',
 }
 
 function detectLocale(): Locale {
   for (const raw of navigator.languages || [navigator.language]) {
-    const code = raw.toLowerCase().split('-')[0]
-    if (code === 'zh') return 'zh-CN'
-    if (code === 'ja') return 'ja'
-    if (code === 'en') return 'en'
+    const [code, ...subtags] = raw.toLowerCase().split(/[-_]/)
+    if (code === 'zh') {
+      const [script] = subtags
+      const traditionalRegion = subtags.some(part => part === 'tw' || part === 'hk' || part === 'mo')
+      return script === 'hant' || (script !== 'hans' && traditionalRegion) ? 'zh-TW' : 'zh-CN'
+    }
+    if (code === 'ja' || code === 'en') return code
   }
   return 'zh-CN'
 }
@@ -85,7 +89,7 @@ function syncValanceLocale(loc: Locale): void {
   }
 }
 
-export async function setLanguagePreference(next: LanguagePreference): Promise<Locale> {
+async function setLanguagePreference(next: LanguagePreference): Promise<Locale> {
   const token = ++requestToken
   preference.value = next
   try {
@@ -118,7 +122,6 @@ export function t(source: string, ...args: (string | number)[]): string {
 
 export function useEditorI18n() {
   return {
-    t,
     locale: activeLocale,
     preference,
     statusNotice,

@@ -3,12 +3,17 @@ import { watch } from 'vue'
 import { useToast } from '@valance-ui/vue'
 import { objectKey, sameObject, type EditorStore } from '@/core/editorStore'
 import { t } from '@/core/i18n'
+import { stationCapability, type StationTarget } from '@/core/stationStyleSdk'
 import { hasModalDialog } from '@/core/modalFocus'
 import { createOverlayRenderer, type OverlayFrame, type OverlayStroke } from './overlayRenderer'
 import { mediaCorners, mediaHandles } from './mediaTransform'
 
 interface Vertex { point: Point; ordinary: boolean; id?: number; insertion?: DrawingInsertion; revision?: number; geometry?: PathGeometry; direction?: number }
-type Handle = EditorQueryResults['extensionHandles'][number]
+type Handle = EditorQueryResults['extensionHandles'][number] & {
+  nodeRoot?: Point
+  edgeOffset?: number
+  prevGeometry?: PathGeometry
+}
 interface Pointer { point: Point; touch: boolean; force: boolean; alt?: boolean; additive?: boolean }
 interface SelectedMedia { target: ObjectRef<'annotations'>; frame: MediaFrame }
 interface MediaDrag extends SelectedMedia {
@@ -104,7 +109,7 @@ const overviewBlockedTools = new Set(['line', 'shape', 'station', 'node', 'text'
 const snapKindLabels: Record<string, string> = {
   node: '节点吸附', station: '车站吸附', alignment: '对齐吸附',
   parallel: '平行吸附', equalLength: '等长', grid: '网格吸附', angle: '角度吸附',
-  extension: '延长线', nameAnchor: '站名吸附', cluster: '换乘站簇', insertion: '插入线路',
+  extension: '延长线', nameAnchor: '站名吸附', cluster: '换乘站簇', insertion: '插入线路', close: '闭合',
 }
 function withAlpha(color: string, alpha: number): string {
   const a = Math.max(0, Math.min(1, alpha))
@@ -154,7 +159,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   let projectedMediaHandles: Point[] | undefined
   let hoverPoint: Pointer | undefined
   let pendingPointer: PointerEvent | undefined
-  let nudge: { keys: Set<string>; targets: ObjectRef[]; offset: Point; staged?: boolean } | undefined
+  let nudge: { keys: Set<string>; targets: ObjectRef[]; offset: Point; staged?: boolean; stagedTargets?: ObjectRef[] } | undefined
   let hoverCache: { pointer: Pointer; target: ObjectRef | null; geometry: OverlayFrame } | undefined
   let hoverTimer: ReturnType<typeof setTimeout> | undefined
   let passiveFrame: { frame: OverlayFrame; hover?: OverlayFrame; handle?: Handle } | undefined
@@ -182,6 +187,8 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   let recentVertex: { point: Point; time: number } | undefined
   const outlines = new Map<string, Point[][]>()
   let previewTextTarget: NonNullable<OverlayFrame['textPreview']>['target'] | undefined
+  let previewTextFull = false
+  let previewLabelOffsetTarget: NonNullable<OverlayFrame['labelOffsetPreview']>['target'] | undefined
   let temporaryPan = false
   let secondary: { id: number; start: Point; moved: boolean } | undefined
   let canvasRect: DOMRect | undefined
@@ -207,6 +214,8 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   syncInteractionColors()
   const colorObserver = new MutationObserver(() => {
     syncInteractionColors()
+    invalidateSelection()
+    if (typeof store.placementIcon.value === 'number') preparePlacementPreview()
     overlay.invalidate()
   })
   colorObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-palette', 'data-accent', 'style'] })
@@ -405,7 +414,13 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       let nodeIndex = 0
       for (const target of targets) {
         if (target.collection === 'nodes') {
-          addNodeOutline(selected, nodeOutlines[nodeIndex++], true, zoom)
+          const outline = nodeOutlines[nodeIndex++]
+          addNodeOutline(selected, outline, true, zoom)
+          const scope = store.stationHighlight.value
+          if (outline && scope?.ids.has(target.id)) {
+            selected.markers.push({ point: outline.position, radius: scope.cluster ? 12 : 7,
+              color: themeColors.accent, strokeWidth: 2 })
+          }
           continue
         }
         if (sameObject(target, selectedMedia?.target)) continue
@@ -447,7 +462,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           for (const handle of map.inspect({ op: 'extensionHandles', id, node: nodeId })) {
             const layer = store.layers.value.find(layer => layer.id === handle.layer)
             if (layer?.visible === false || layer?.locked || (store.isolatedLayer.value !== undefined && store.isolatedLayer.value !== handle.layer)) continue
-            handles.push(handle)
+            handles.push(resolveExtensionHandle(handle))
           }
           if (handles.length >= 12) break
         }
@@ -476,8 +491,23 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   }
 
   function lineVertex(input: Pointer, ordinary = store.lineControlPoint.value, preview = false, rawPoint?: Point) {
+    const first = vertices[0]
     const last = vertices.at(-1)
     const geometry = preview ? store.previewDrawingGeometry.value : store.drawingGeometry.value
+    const closeRadius = (input.touch ? 22 : 12) * store.canvasPreferences.value.snapScale
+    if (first && last && vertices.length >= 3 && !input.alt && !input.force && distance(input.point, map.project(first.point)) <= closeRadius) {
+      return {
+        vertex: {
+          point: first.point, ordinary: ordinary || first.ordinary, id: first.id,
+          direction: first.direction ?? vertexDirection(last.point, first.point),
+          geometry,
+        } satisfies Vertex,
+        guides: [] as [Point, Point][],
+        kind: 'close',
+        snapped: true,
+        closes: true,
+      }
+    }
     const free = geometry.kind === 'polyline' && (store.lineKind.value !== 'terrain' || !store.filled.value)
     const layer = draftLayer ?? store.layer.value
     const result = snap(input, { point: rawPoint, anchor: last?.point, angle: !free, layer,
@@ -495,25 +525,29 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         point = candidate.point
       }
     }
+    const closes = !!first && vertices.length >= 3 && distance(first.point, point) < 0.001
     return {
       vertex: { point, ordinary: ordinary || (!!existing && existing.station !== true), id: existing?.id, insertion,
         direction: existing?.direction ?? insertion?.direction ?? (last && vertexDirection(last.point, point)),
         geometry: last && geometry,
       } satisfies Vertex,
       guides: result.guides,
-      kind: result.kind,
-      snapped: !!result.kind || !!existing || !!insertion,
+      kind: closes ? 'close' : result.kind,
+      snapped: closes || !!result.kind || !!existing || !!insertion,
+      closes,
     }
   }
 
   function linePreview(points: Vertex[], filled = false) {
     if (points.length < 2) return []
-    const directions = points.map(vertex => vertex.direction ?? vertexDirection(points[0].point, points[1].point))
     const styleGeometry = points[1].geometry!
-    const mixed = points.some((vertex, index) => index > 1 && !sameGeometry(vertex.geometry!, styleGeometry))
-    return map.inspect({ op: 'pathPreview', points: points.map(vertex => vertex.point), directions,
+    const close = filled && points.length >= 3 && styleGeometry.kind !== 'polyline' && distance(points[0].point, points.at(-1)!.point) > 0.001
+    const previewPoints = close ? [...points, { ...points[0], geometry: points.at(-1)!.geometry ?? styleGeometry }] : points
+    const directions = previewPoints.map(vertex => vertex.direction ?? vertexDirection(previewPoints[0].point, previewPoints[1].point))
+    const mixed = previewPoints.some((vertex, index) => index > 1 && !sameGeometry(vertex.geometry!, styleGeometry))
+    return map.inspect({ op: 'pathPreview', points: previewPoints.map(vertex => vertex.point), directions,
       geometry: styleGeometry.kind ?? 'auto', styleGeometry,
-      edgeGeometries: mixed ? points.slice(1).map(vertex => vertex.geometry!) : undefined, filled,
+      edgeGeometries: mixed ? previewPoints.slice(1).map(vertex => vertex.geometry!) : undefined, filled,
     })
   }
 
@@ -548,13 +582,14 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     const points = linePreview([last, vertex])
     const joins = last.geometry && sameGeometry(last.geometry, geometry) &&
       (geometry.kind === 'auto' || (geometry.kind === 'polyline' && Number(geometry.corner) > 0))
-    const joined = vertices.length > 1 && (filled || joins) ? linePreview([...vertices, vertex], filled) : undefined
+    const closes = filled && vertices.length >= 3 && distance(vertices[0].point, vertex.point) < 0.001
+    const joined = closes ? settledLine : vertices.length > 1 && (filled || joins) ? linePreview([...vertices, vertex], filled) : undefined
     return draftTip = { vertex, points, joined, length: routeLength(points), filled, revision: store.info.value?.revision }
   }
 
   function draftMarker(vertex: Vertex, color: string, kind: string) {
     const station = kind === 'rail' && !vertex.ordinary
-    return { point: vertex.point, radius: station ? 5 : 3, fill: station ? '#fff' : color, color }
+    return { point: vertex.point, radius: station ? 5 : 3, fill: station ? themeColors.surface : color, color }
   }
 
   function adjustmentFactor(cursor: Point) {
@@ -563,9 +598,35 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     return Math.max(0.02, distance(center, cursor) / Math.max(distance(center, drag.startWorld!), 0.01))
   }
 
+  function clearLabelOffsetPreview() {
+    if (!previewLabelOffsetTarget) return
+    previewLabelOffsetTarget = undefined
+    map.setEditorDragTarget()
+    overlay.invalidate()
+  }
+
+  function labelOffsetPreview(): OverlayFrame['labelOffsetPreview'] {
+    if (!store.editing.value || store.loading.value || drag || selectionPan || temporaryPan || secondary ||
+        middle !== undefined || touches.size || nudge) {
+      clearLabelOffsetPreview()
+      return
+    }
+    const preview = store.propertyLabelOffsetPreview.value
+    if (!preview) {
+      clearLabelOffsetPreview()
+      return
+    }
+    if (!sameObject(previewLabelOffsetTarget, preview.target)) {
+      map.setEditorDragTarget(preview.target, true)
+      previewLabelOffsetTarget = preview.target
+    }
+    return preview
+  }
+
   function clearTextPreview() {
     if (!previewTextTarget) return
     previewTextTarget = undefined
+    previewTextFull = false
     map.setEditorTextPreviewTarget()
     overlay.invalidate()
   }
@@ -589,7 +650,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       return
     }
     if (!sameObject(previewTextTarget, preview.target)) {
-      map.setEditorTextPreviewTarget(preview.target)
+      // The marker may follow the name, so unlocked stations repaint through the unified station preview.
+      previewTextFull = preview.target.collection === 'nodes' && stationCapability(map, preview.target.id)?.locked === false
+      if (previewTextFull) map.setEditorDragTarget(preview.target, false)
+      else map.setEditorTextPreviewTarget(preview.target)
       previewTextTarget = preview.target
     }
     return preview
@@ -611,6 +675,32 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   function insertionLabel(insertion: DrawingInsertion, action: string): string {
     const name = insertion.pathName?.trim()
     return name ? `${name} · ${t(action)}` : t(action)
+  }
+
+  // The buffer shares the same target snapshot across a drag. Keep the overlay
+  // and the core suppression list on exactly the same visible sample.
+  let previewTargets: StationTarget[] = []
+  function selectPreviewStationTargets(targets: StationTarget[], limit = 24): StationTarget[] {
+    if (targets.length <= limit) return targets
+    const width = surfaceWidth || surface.clientWidth
+    const height = surface.clientHeight
+    if (!width || !height) return targets.slice(0, limit)
+    const margin = 48
+    const visible: StationTarget[] = []
+    const rest: StationTarget[] = []
+    for (const target of targets) {
+      const node = map.get({ collection: 'nodes', id: target.id })
+      if (node?.position) {
+        const [sx, sy] = map.project(node.position)
+        if (sx >= -margin && sx <= width + margin && sy >= -margin && sy <= height + margin) {
+          visible.push(target)
+          if (visible.length >= limit) return visible
+          continue
+        }
+      }
+      if (rest.length < limit) rest.push(target)
+    }
+    return visible.length < limit ? [...visible, ...rest.slice(0, limit - visible.length)] : visible
   }
 
   function frame(pointerOnly: boolean): OverlayFrame {
@@ -651,8 +741,27 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     let cursorSnapKind: string | undefined
     let cursorWorldPoint: Point | undefined
     let cursorCustomReadout: string | undefined
+    const batch = store.stationParams.draft.value
     const text = textPreview()
+    const previews: { id: number; patch: unknown; name?: string; secondaryName?: string }[] = []
+    let previewCluster = false
+    if (batch?.map === map && !drag && store.editing.value && !store.loading.value) {
+      previewCluster = batch.cluster
+      for (const { id, aliases } of previewTargets) {
+        previews.push({ id, patch: Object.fromEntries(Object.entries(batch.patch).map(([key, value]) => [aliases?.[key] ?? key, value])) })
+      }
+    }
+    if (text && previewTextFull && !previewCluster) {
+      const id = text.target.id
+      const names = { name: text.text, secondaryName: text.secondaryText }
+      const same = previews.find(item => item.id === id)
+      if (same) Object.assign(same, names)
+      else previews.push({ id, patch: {}, ...names })
+    }
+    if (previews.length) return { ...blank(), stationDraft: { nodes: previews, cluster: previewCluster } }
     if (text) return { ...blank(), textPreview: text }
+    const labelOffset = labelOffsetPreview()
+    if (labelOffset) return { ...blank(), labelOffsetPreview: labelOffset }
     if (input && drag?.moved && drag.labelBounds && drag.target) {
       const labelEdit = stationLabelDrag(drag.target.id, drag, input)
       const w = map.unproject(input.point)
@@ -665,7 +774,9 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     if (nudge) {
       const { offset } = nudge
       let nudgeObjects: OverlayFrame['objects']
-      if (selectedMedia && nudge.targets.some(target => sameObject(target, selectedMedia!.target))) {
+      if (nudge.stagedTargets?.length) {
+        nudgeObjects = { targets: nudge.stagedTargets, offset, scale: 1 }
+      } else if (selectedMedia && nudge.targets.some(target => sameObject(target, selectedMedia!.target))) {
         nudgeObjects = { targets: [selectedMedia.target], offset, scale: 1 }
       }
       return {
@@ -706,7 +817,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       }
       if (kind) cursorSnapKind = kind
       if (snapped) {
-        const label = kind === 'equalLength' ? t('等长') : undefined
+        const label = kind === 'equalLength' ? t('等长') : kind === 'close' ? t('闭合') : undefined
         markers.push({ point, radius: 9, fill: withAlpha(themeColors.surface, 0.85), color: themeColors.danger, strokeWidth: 2, label })
       }
     }
@@ -831,7 +942,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         const factor = adjustmentFactor(cursorWorld)
         const offset: Point = [center[0] * (1 - factor), center[1] * (1 - factor)]
         strokes = strokes.map(stroke => ({ ...stroke, offset, scale: factor }))
-        markers.push({ point: cursorWorld, radius: 4, fill: '#2563eb', color: '#2563eb', label: `${Math.round(factor * 100)}%` })
+        markers.push({ point: cursorWorld, radius: 4, fill: themeColors.accent, color: themeColors.accent, label: `${Math.round(factor * 100)}%` })
         cursorCustomReadout = `${t('缩放')} ${(factor * 100).toFixed(1)}%`
         if (drag.previewTargets?.length) objects = {
           targets: drag.previewTargets, offset, scale: factor,
@@ -992,9 +1103,13 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   function addLineVertex(input: Pointer, ordinary = store.lineControlPoint.value) {
     const now = performance.now()
     if (!input.touch && recentVertex && now - recentVertex.time < 500 && distance(recentVertex.point, input.point) < 5) return
-    const { vertex } = lineVertex(input, ordinary)
+    const { vertex, closes } = lineVertex(input, ordinary)
     const last = vertices.at(-1)
     if (last && distance(last.point, vertex.point) < 0.001) return
+    if (closes && store.lineKind.value === 'terrain') {
+      void finishLine(true, vertex.geometry)
+      return
+    }
     draftLayer ??= store.layer.value
     const tip = last && matchingDraftTip(vertex, store.lineKind.value === 'terrain' && store.filled.value)
     vertices.push({ ...vertex, revision: store.info.value?.revision })
@@ -1004,20 +1119,24 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     overlay.invalidate()
   }
 
-  async function finishLine() {
+  async function finishLine(closed = false, closingGeometry?: PathGeometry) {
     if (store.tool.value !== 'line' || !vertices.length) return
     const minimum = store.minimumDrawingPoints.value
     if (vertices.length < minimum || new Set(vertices.map(vertex => vertex.point.join(','))).size < minimum) {
       store.setError(t(minimum === 3 ? '地形至少需要三个不同的顶点' : '路径至少需要两个不同的点'))
       return
     }
+    const closeLoop = closed || (store.lineKind.value === 'terrain' && store.filled.value)
     const layer = draftLayer ?? store.layer.value
     const result = await store.perform(async instance => {
       const { nextId, revision } = instance.getInfo()
       let id = nextId
       const commands: Command[] = []
       const nodeIds: number[] = []
-      const insertions = new Map<number, { after: number; position: number; id: number; point: Point }[]>()
+      const insertions = new Map<number, { after: number; position: number; id: number }[]>()
+      const insertionCells = new Map<string, { point: Point; id: number }[]>()
+      const insertionTolerance = 0.001
+      const insertionCellSize = 2 * insertionTolerance
       for (let i = 0; i < vertices.length; i++) {
         const vertex = vertices[i]
         const station = store.lineKind.value === 'rail' && !vertex.ordinary
@@ -1030,6 +1149,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           nodeIds.push(vertex.id)
           continue
         }
+        if (i > 0 && !vertex.insertion && distance(vertex.point, vertices[0].point) < 0.001) {
+          nodeIds.push(nodeIds[0])
+          continue
+        }
         let join = vertex.insertion
         if (join && vertex.revision !== revision) {
           const current = instance.inspect({ op: 'drawingInsertion', point: vertex.point, layer })
@@ -1039,18 +1162,39 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           join = current
         }
         if (join) {
-          const items = insertions.get(join.path) ?? []
           const after = join.after
-          const duplicate = items.find(item => item.after === after && distance(item.point, vertex.point) < 0.001)
-          if (duplicate) { nodeIds.push(duplicate.id); continue }
-          items.push({ after: join.after, position: join.positionAlongPath, id, point: vertex.point })
+          const x = Math.floor(vertex.point[0] / insertionCellSize)
+          const y = Math.floor(vertex.point[1] / insertionCellSize)
+          const edge = `${join.path}:${after}`
+          let duplicate: number | undefined
+          // A matching point may be in a neighboring cell. Reuse the first
+          // insertion, even when later insertions fall within the tolerance.
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              for (const item of insertionCells.get(`${edge}:${x + dx}:${y + dy}`) ?? []) {
+                if ((duplicate === undefined || item.id < duplicate) && distance(item.point, vertex.point) < insertionTolerance) {
+                  duplicate = item.id
+                }
+              }
+            }
+          }
+          if (duplicate !== undefined) { nodeIds.push(duplicate); continue }
+          const cellKey = `${edge}:${x}:${y}`
+          const cell = insertionCells.get(cellKey) ?? []
+          cell.push({ point: vertex.point, id })
+          insertionCells.set(cellKey, cell)
+          const items = insertions.get(join.path) ?? []
+          items.push({ after, position: join.positionAlongPath, id })
           insertions.set(join.path, items)
         }
         nodeIds.push(id)
         commands.push({ op: 'put', collection: 'nodes', value: {
           id: id++, position: [...vertex.point], mapLayerId: layer, station, direction,
-          ...(station ? { name: '', secondaryName: '', stationStyleId: store.drawingStationStyle.value } : {}),
+          ...(station ? { name: '', secondaryName: '', stationStyleId: store.stationStyle.value } : {}),
         } })
+      }
+      if (closeLoop && nodeIds.length >= 3 && nodeIds[0] !== nodeIds.at(-1)) {
+        nodeIds.push(nodeIds[0])
       }
       for (const [path, items] of insertions) {
         items.sort((a, b) => b.after - a.after || b.position - a.position)
@@ -1065,14 +1209,16 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         ...(store.lineKind.value === 'terrain' ? { filled: store.filled.value } : {}),
         geometry: base,
       } })
-      let start = 1
-      while (start < vertices.length) {
-        const geometry = vertices[start].geometry!
+      const edgeGeometries = vertices.slice(1).map(vertex => vertex.geometry!)
+      if (nodeIds.length === vertices.length + 1) edgeGeometries.push(closingGeometry ?? base)
+      let start = 0
+      while (start < edgeGeometries.length) {
+        const geometry = edgeGeometries[start]
         let end = start + 1
-        while (end < vertices.length && sameGeometry(geometry, vertices[end].geometry!)) end++
+        while (end < edgeGeometries.length && sameGeometry(geometry, edgeGeometries[end])) end++
         if (!sameGeometry(geometry, base)) commands.push({ op: 'put', collection: 'pathOverrides', value: {
-          id: id++, name: t('线路区间'), pathId, geometry, startNodeId: nodeIds[start - 1], endNodeId: nodeIds[end - 1],
-          startVertexId: start, endVertexId: end,
+          id: id++, name: t('线路区间'), pathId, geometry, startNodeId: nodeIds[start], endNodeId: nodeIds[end],
+          startVertexId: start + 1, endVertexId: end + 1,
         } })
         start = end
       }
@@ -1218,9 +1364,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           created({ collection: 'interchanges', id: existing })
           return
         }
-        const result = await store.perform(instance => instance.create('interchanges', {
-          nodeIds: [start, station.id], mapLayerId: store.layer.value, connectionType: store.connectionType.value,
-        }))
+        const result = await store.connectStations([start, station.id])
         if (result) created({ collection: 'interchanges', id: result.id })
       }
     } else if (tool === 'brush' && target) {
@@ -1252,6 +1396,182 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         }
       }
     }
+  }
+
+  function resolveExtensionHandle(handle: Handle): Handle {
+    const path = map.get({ collection: 'paths', id: handle.path })
+    const nodeIds = path?.nodeIds
+    if (!nodeIds || nodeIds.length < 2) return handle
+    const edge = handle.head ? 0 : nodeIds.length - 2
+    const eff = map.inspect({ op: 'effectiveGeometry', id: handle.path, edge })
+    const rawOffset = handle.head ? eff?.offsetStart : eff?.offsetEnd
+    if (!eff || typeof rawOffset !== 'number' || Math.abs(rawOffset) <= 1e-6) return handle
+    const startNode = map.get({ collection: 'nodes', id: nodeIds[edge] })
+    const endNode = map.get({ collection: 'nodes', id: nodeIds[edge + 1] })
+    if (!startNode?.position || !endNode?.position) return handle
+    const fallbackDir = vertexDirection(startNode.position, endNode.position)
+    const preview = map.inspect({
+      op: 'pathPreview',
+      points: [startNode.position, endNode.position],
+      directions: [startNode.direction ?? fallbackDir, endNode.direction ?? fallbackDir],
+      geometry: eff.kind ?? 'auto',
+      styleGeometry: eff,
+    })
+    const tip = handle.head ? preview[0] : preview[preview.length - 1]
+    if (!tip) return handle
+    return { ...handle, root: tip, nodeRoot: handle.root, edgeOffset: rawOffset, prevGeometry: eff }
+  }
+
+  function resolveExtensionGeometry(
+    handle: Handle,
+    baseGeometry: PathGeometry,
+    point: Point,
+    directions: readonly number[],
+  ): { geometry: PathGeometry; points: Point[] } {
+    const edgeDirs: number[] = handle.head ? [...directions].reverse() : [...directions]
+    if (!handle.edgeOffset || !handle.nodeRoot) {
+      const points = map.inspect({
+        op: 'pathPreview',
+        points: handle.head ? [point, handle.root] : [handle.root, point],
+        directions: edgeDirs,
+        geometry: baseGeometry.kind ?? 'auto',
+        styleGeometry: baseGeometry,
+      })
+      return { geometry: baseGeometry, points }
+    }
+    const edgePoints = handle.head ? [point, handle.nodeRoot] : [handle.nodeRoot, point]
+    const offsetKey = handle.head ? 'offsetEnd' : 'offsetStart'
+    const kind = baseGeometry.kind && baseGeometry.kind !== 'auto'
+      ? baseGeometry.kind
+      : (handle.prevGeometry?.kind ?? 'diagonal')
+    const candidates: PathGeometry[] = []
+    if (kind === 'diagonal' || kind === 'orthogonal' || kind === 'rotatedOrthogonal') {
+      const prevRev = Boolean(handle.prevGeometry?.reverse)
+      for (const reverse of [prevRev, !prevRev]) {
+        for (const value of [handle.edgeOffset, -handle.edgeOffset]) {
+          candidates.push({ ...baseGeometry, kind, reverse, [offsetKey]: value })
+        }
+      }
+    } else {
+      for (const value of [handle.edgeOffset, -handle.edgeOffset]) {
+        candidates.push({ ...baseGeometry, kind, [offsetKey]: value })
+      }
+    }
+    let bestGeometry = candidates[0]
+    let bestPoints: Point[] = []
+    let bestError = Infinity
+    for (const candidate of candidates) {
+      const pts = map.inspect({
+        op: 'pathPreview',
+        points: edgePoints,
+        directions: edgeDirs,
+        geometry: candidate.kind ?? 'auto',
+        styleGeometry: candidate,
+      })
+      const shared = handle.head ? pts[pts.length - 1] : pts[0]
+      const err = shared ? distance(handle.root, shared) : Infinity
+      if (err < bestError) {
+        bestError = err
+        bestGeometry = candidate
+        bestPoints = pts
+        if (err < 1e-4) break
+      }
+    }
+    return { geometry: bestGeometry, points: bestPoints }
+  }
+
+  async function commitOffsetExtension(
+    handle: Handle,
+    point: Point,
+    ordinary: boolean,
+    direction: number,
+    geometry: PathGeometry,
+    target?: number,
+  ): Promise<ObjectRef[] | undefined> {
+    return store.perform(async instance => {
+      const path = instance.get({ collection: 'paths', id: handle.path })
+      const nodeIds = path?.nodeIds
+      if (!path || !nodeIds || nodeIds.length < 2) return
+      const anchorNode = instance.get({ collection: 'nodes', id: handle.node })
+      let nextId = instance.getInfo().nextId
+      const commands: Command[] = []
+      let nodeId: number
+      if (target !== undefined) {
+        nodeId = target
+      } else {
+        nodeId = nextId++
+        const isStation = !ordinary && !['road', 'segment'].includes(String(path.kind ?? ''))
+        const newNode: Record<string, unknown> = {
+          id: nodeId,
+          mapLayerId: handle.layer,
+          position: [...point],
+          direction,
+          station: isStation,
+        }
+        if (isStation) {
+          newNode.name = ''
+          newNode.secondaryName = ''
+          if (anchorNode?.stationStyleId !== undefined) newNode.stationStyleId = anchorNode.stationStyleId
+          else if (path.defaultStationStyleId !== undefined) newNode.stationStyleId = path.defaultStationStyleId
+          if (anchorNode?.styleParams !== undefined) newNode.styleParams = anchorNode.styleParams
+          if (anchorNode?.styleVariants !== undefined) newNode.styleVariants = anchorNode.styleVariants
+        }
+        commands.push({ op: 'put', collection: 'nodes', value: newNode as never })
+      }
+      const nextNodeIds = handle.head ? [nodeId, ...nodeIds] : [...nodeIds, nodeId]
+      const oldVertexIds = Array.isArray(path.vertexIds) && path.vertexIds.length === nodeIds.length
+        ? path.vertexIds as number[] : undefined
+      let nextVertexIds: number[] | undefined
+      let nextVertexId: number | undefined
+      if (oldVertexIds) {
+        const currentNext = typeof path.nextVertexId === 'number' ? path.nextVertexId : Math.max(0, ...oldVertexIds) + 1
+        const allocated = Math.max(currentNext, Math.max(0, ...oldVertexIds) + 1)
+        nextVertexIds = handle.head ? [allocated, ...oldVertexIds] : [...oldVertexIds, allocated]
+        nextVertexId = allocated + 1
+      }
+      const prevA = handle.head ? 0 : nodeIds.length - 2
+      const prevB = prevA + 1
+      const spans = instance.inspect({ op: 'pathSections', path: handle.path, offset: 0, limit: 200 }).items
+      const prevSpan = spans.find(span => {
+        if (oldVertexIds && span.startVertexId !== undefined && span.endVertexId !== undefined) {
+          return span.startVertexId === oldVertexIds[prevA] && span.endVertexId === oldVertexIds[prevB]
+        }
+        return span.startNodeId === nodeIds[prevA] && span.endNodeId === nodeIds[prevB]
+      })
+      const inheritedPaint: Record<string, unknown> = {}
+      if (prevSpan) {
+        for (const key of ['color', 'width', 'opacity', 'styleId'] as const) {
+          if (prevSpan[key] !== undefined && prevSpan[key] !== path[key]) inheritedPaint[key] = prevSpan[key]
+        }
+      }
+      commands.push({
+        op: 'put',
+        collection: 'paths',
+        value: {
+          ...path,
+          nodeIds: nextNodeIds,
+          ...(nextVertexIds ? { vertexIds: nextVertexIds, nextVertexId } : {}),
+        },
+      })
+      const a = handle.head ? 0 : nextNodeIds.length - 2
+      const b = a + 1
+      commands.push({
+        op: 'put',
+        collection: 'pathOverrides',
+        value: {
+          id: nextId++,
+          name: t('线路区间'),
+          pathId: handle.path,
+          startNodeId: nextNodeIds[a],
+          endNodeId: nextNodeIds[b],
+          ...(nextVertexIds ? { startVertexId: nextVertexIds[a], endVertexId: nextVertexIds[b] } : {}),
+          ...inheritedPaint,
+          geometry,
+        },
+      })
+      await instance.edit(commands)
+      return [{ collection: 'nodes' as const, id: nodeId }]
+    })
   }
 
   function handlePosition(handle: Handle) {
@@ -1311,13 +1631,8 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     const key = [store.info.value?.revision, ...point, ...directions].join(':')
     let preview = gesture.extensionPreview
     if (preview?.key !== key) {
-      const points = map.inspect({
-        op: 'pathPreview',
-        points: handle.head ? [point, handle.root] : [handle.root, point],
-        directions: handle.head ? [...directions].reverse() : directions,
-        geometry: geometry.kind ?? 'auto', styleGeometry: geometry,
-      })
-      preview = gesture.extensionPreview = { key, points, length: routeLength(points) }
+      const resolved = resolveExtensionGeometry(handle, geometry, point, directions)
+      preview = gesture.extensionPreview = { key, points: resolved.points, length: routeLength(resolved.points) }
     }
     // The committed map remains visible underneath the moving endpoint and guides.
     const frame: OverlayFrame = {
@@ -1325,10 +1640,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         ...candidate.guides.map(guide => snapGuide(guide, candidate.kind === 'equalLength')),
         { points: preview.points, dashed: true, width: 3 },
       ],
-      markers: [{ point, radius: 4, fill: '#fff',
+      markers: [{ point, radius: 4, fill: themeColors.surface,
         label: candidate.kind === 'equalLength' ? `${preview.length.toFixed(1)} · ${t('等长')}` : preview.length.toFixed(1) }],
     }
-    if (candidate.kind) frame.markers.push({ point, radius: 9, fill: 'rgba(255, 255, 255, 0.85)', color: '#e76852', strokeWidth: 2 })
+    if (candidate.kind) frame.markers.push({ point, radius: 9, fill: withAlpha(themeColors.surface, 0.85), color: themeColors.danger, strokeWidth: 2 })
     updateCursorReadout(point, candidate.kind ?? 'extension')
     const length = Math.round(preview.length * 10) / 10
     if (store.drawingLength.value !== length) store.drawingLength.value = length
@@ -1481,10 +1796,15 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         const handle = gesture.handle
         const candidate = extensionCandidate(gesture, input)
         if (distance(handle.root, candidate.point) < 0.001) return
-        const result = await store.editTool({
-          op: 'extendPath', id: handle.path, head: handle.head, point: candidate.point,
-          ordinary: input.force || !handle.freeEnd, target: candidate.target, direction: candidate.direction,
-        })
+        const matched = handle.edgeOffset
+          ? resolveExtensionGeometry(handle, candidate.geometry, candidate.point, candidate.directions).geometry
+          : undefined
+        const result = matched && (matched.offsetStart || matched.offsetEnd)
+          ? await commitOffsetExtension(handle, candidate.point, input.force || !handle.freeEnd, candidate.direction, matched, candidate.target)
+          : await store.editTool({
+              op: 'extendPath', id: handle.path, head: handle.head, point: candidate.point,
+              ordinary: input.force || !handle.freeEnd, target: candidate.target, direction: candidate.direction,
+            })
         if (result && token === gestureToken) {
           const extendedNode = result.find(ref => ref.collection === 'nodes')
             ?? (() => {
@@ -1504,6 +1824,18 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         const point = snapped.point
         const by = delta(gesture.original, point)
         if (distance([0, 0], by) < 0.001) return
+        if (gesture.target.collection === 'nodes' && snapped.target !== undefined && snapped.target !== gesture.target.id) {
+          try {
+            const merged = await mergeNodeInto(gesture.target.id, snapped.target)
+            if (merged && token === gestureToken) store.select([{ collection: 'nodes', id: snapped.target }])
+          } finally {
+            if (gesture.staged) {
+              map.setEditorDragTarget()
+              gesture.staged = false
+            }
+          }
+          return
+        }
         if (gesture.staged) {
           map.setEditorDragTarget()
           gesture.staged = false
@@ -1517,9 +1849,6 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         } else if (gesture.target.collection === 'paths') {
           const result = await store.editTool({ op: 'movePath', id: gesture.target.id, delta: by })
           if (result && token === gestureToken) store.select([gesture.target])
-        } else if (gesture.target.collection === 'nodes' && snapped.target !== undefined && snapped.target !== gesture.target.id) {
-          const merged = await mergeNodeInto(gesture.target.id, snapped.target)
-          if (merged && token === gestureToken) store.select([{ collection: 'nodes', id: snapped.target }])
         } else {
           const target = gesture.target
           await store.perform(instance => instance.edit([
@@ -1620,7 +1949,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     releaseEdit()
     stopPanDrag()
     const wasDrawingPan = drag?.line === 'pan'
-    if (drag?.staged || nudge?.staged) map.setEditorDragTarget()
+    if (drag?.staged || nudge?.staged) { try { map.setEditorDragTarget() } catch { /* map already destroyed */ } }
     drag = undefined
     nudge = undefined
     pendingPointer = undefined
@@ -1749,7 +2078,9 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     const object = target && map.inspect({ op: 'pointerObject', target })
     const locked = !!target && object?.locked !== false
     const filledPath = target?.collection === 'paths' && object?.filled === true
-    const labelBounds = mode === 'select' && !multi && !clickOnly && !handle && !resize && !locked && object?.station === true && target?.collection === 'nodes'
+    const labelFixed = mode === 'select' && !multi && !clickOnly && !handle && !resize && !locked && object?.station === true && target?.collection === 'nodes'
+      && Boolean(stationCapability(map, target.id)?.labelLocked)
+    const labelBounds = mode === 'select' && !multi && !clickOnly && !handle && !resize && !locked && !labelFixed && object?.station === true && target?.collection === 'nodes'
       ? map.inspect({ op: 'stationLabelHit', id: target.id, point: input.point }) ?? undefined : undefined
     const canDragInOverview = labelBounds || (filledPath && sameObject(target, store.primary.value))
     const panAtOverview = overview && !canDragInOverview
@@ -1906,16 +2237,22 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
             addLineVertex(input)
           } else if (gesture.line === 'pan' && !gesture.moved) {
             const candidate = lineVertex(input)
-            if (candidate.vertex.id !== undefined || candidate.vertex.insertion !== undefined) addLineVertex(input)
+            if (candidate.closes || candidate.vertex.id !== undefined || candidate.vertex.insertion !== undefined) addLineVertex(input)
           }
         } else if (!gesture.moved && gesture.handle) {
           const handle = gesture.handle
           const targetPoint = handlePosition(handle).world
           const direction = vertexDirection(handle.root, targetPoint)
-          const result = await store.editTool({
-            op: 'extendPath', id: handle.path, head: handle.head, point: targetPoint,
-            ordinary: input.force || !handle.freeEnd, direction,
-          })
+          const baseGeom = gesture.extensionGeometry ?? { kind: 'auto' as const }
+          const matched = handle.edgeOffset
+            ? resolveExtensionGeometry(handle, baseGeom, targetPoint, [handle.direction, direction]).geometry
+            : undefined
+          const result = matched && (matched.offsetStart || matched.offsetEnd)
+            ? await commitOffsetExtension(handle, targetPoint, input.force || !handle.freeEnd, direction, matched)
+            : await store.editTool({
+                op: 'extendPath', id: handle.path, head: handle.head, point: targetPoint,
+                ordinary: input.force || !handle.freeEnd, direction,
+              })
           if (result) {
             const extendedNode = result.find(ref => ref.collection === 'nodes')
               ?? (() => {
@@ -2131,7 +2468,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         if (targets.length) {
           const stagedTargets = targets.filter(target => target.collection === 'paths' || target.collection === 'annotations').slice(0, 24)
           if (stagedTargets.length) map.setEditorDragObjects(stagedTargets)
-          nudge = { keys: new Set(), targets, offset: [0, 0], staged: stagedTargets.length > 0 }
+          nudge = { keys: new Set(), targets, offset: [0, 0], staged: stagedTargets.length > 0, stagedTargets }
         }
       }
       if (nudge) {
@@ -2252,7 +2589,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       if (typeof store.placementIcon.value === 'number') preparePlacementPreview()
     }),
     map.on('stylechange', () => { outlines.clear(); brushGeometry = undefined; invalidateSelection() }),
-    watch([store.selection, store.pickedInterval, store.adjustPath, store.isolatedLayer, store.isolatedPath], invalidateSelection),
+    watch([store.selection, store.stationHighlight, store.pickedInterval, store.adjustPath, store.isolatedLayer, store.isolatedPath], invalidateSelection),
     watch(store.context, overlay.invalidate),
     watch(store.placementIcon, preparePlacementPreview),
     watch(store.selection, () => { surface.removeAttribute('title'); if (nudge) { clearNudge(); overlay.invalidate() } }),
@@ -2260,9 +2597,18 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     watch(() => store.tool.value === 'line' ? store.previewDrawingGeometry.value : undefined, overlay.invalidate),
     watch([store.region, store.shape, store.shapeOpacity, store.connectionType, store.color, store.drawingLineStyle, store.drawingStationStyle,
       store.snap, store.snapEnabled, store.lineControlPoint, store.workbenchPreview, store.canvasPreferences], overlay.invalidate),
+    watch(store.stationParams.draft, (batch, previous) => {
+      if (previous?.targets !== batch?.targets) {
+        previewTargets = batch?.map === map ? selectPreviewStationTargets(batch.targets) : []
+        if (batch?.map === map) map.setEditorStationTargets(previewTargets.map(t => t.id), batch.cluster)
+        else if (previous?.map === map) map.setEditorStationTargets([], false)
+      }
+      overlay.invalidate()
+    }, { immediate: true }),
     watch([store.inline, store.propertyTextPreview], () => { textPreview(); overlay.invalidate() }, { flush: 'sync' }),
+    watch(store.propertyLabelOffsetPreview, () => { labelOffsetPreview(); overlay.invalidate() }, { flush: 'sync' }),
     watch(store.editing, value => {
-      if (!value) clearTextPreview()
+      if (!value) { clearTextPreview(); clearLabelOffsetPreview() }
       stopSelectionPan()
       cancelGesture()
       invalidateSelection()
@@ -2281,7 +2627,6 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     watch(store.brushSource, value => {
       if (!value && brushSource) { brushSource = undefined; brushGeometry = undefined; overlay.invalidate() }
     }),
-    watch(store.developer, enabled => { if (!enabled) store.cursorWorld.value = null }),
   ]
   return () => {
     events.abort()
@@ -2290,7 +2635,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     clearTimeout(zoomSettleTimer)
     clearTextPreview()
     releaseEdit()
-    if (drag?.staged || nudge?.staged) map.setEditorDragTarget()
+    if (drag?.staged || nudge?.staged) { try { map.setEditorDragTarget() } catch { /* map already destroyed */ } }
     store.setInteracting(false)
     map.element.classList.remove('is-select-panning')
     clearTimeout(hold)

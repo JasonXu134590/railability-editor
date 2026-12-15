@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import {
-  VlAlert, VlBottomDock, VlButton, VlDivider, VlDockSheet, VlEmptyState, VlIconButton, VlInput, VlPanel, VlPushDrawer, VlSelect, VlStatusBar, VlToast, VlWorkbenchShell,
+  VlAlert, VlBottomDock, VlButton, VlDivider, VlDockSheet, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlPushDrawer, VlSelect, VlStatusBar, VlToast, VlWorkbenchShell,
   useBackHandler, useThemeMode, useToast,
 } from '@valance-ui/vue'
 import EditorDialog from '@/components/EditorDialog.vue'
@@ -13,7 +13,6 @@ import EditorGuide from '@/components/EditorGuide.vue'
 import InspectorPanel from '@/components/InspectorPanel.vue'
 import LayersPanel from '@/components/LayersPanel.vue'
 import PanelLayoutButtons from '@/components/PanelLayoutButtons.vue'
-import StyleEditorPanel from '@/components/StyleEditorPanel.vue'
 import ToolboxPanel from '@/components/ToolboxPanel.vue'
 import ToolRail from '@/components/ToolRail.vue'
 import TopBar from '@/components/TopBar.vue'
@@ -28,17 +27,21 @@ import { t, useEditorI18n } from '@/core/i18n'
 import { addMedia, canvasCenter } from '@/core/media'
 import { hasModalDialog } from '@/core/modalFocus'
 import { canStackObject, objectLabel, toolHints, toolItems } from '@/core/labels'
+import { lineNodes } from '@/core/lineNodes'
 import { useObjectClipboard } from '@/core/objectClipboard'
 import { pickLinkedFile, pickSaveFile, type ConflictChoice, type LocalHandle } from '@/core/localDocument'
 import { usePanelLayout, type DockSide, type LayoutPanel, type PanelDock } from '@/core/panelLayout'
 import { downloadBlob, loadPanelWidths, sanitizeFilename, savePanelWidths, type RecoveryRecord } from '@/core/storage'
+import { embeddedStyleStoreUrl, externalStyleStore } from '@/core/styleStore'
 
 const AboutDialog = defineAsyncComponent(() => import('@/components/dialogs/AboutDialog.vue'))
 const NumberingDialog = defineAsyncComponent(() => import('@/components/dialogs/NumberingDialog.vue'))
 const PartialProjectDialog = defineAsyncComponent(() => import('@/components/dialogs/PartialProjectDialog.vue'))
 const PrintDialog = defineAsyncComponent(() => import('@/components/dialogs/PrintDialog.vue'))
 const RecoveryDialog = defineAsyncComponent(() => import('@/components/dialogs/RecoveryDialog.vue'))
+const StyleEditorPanel = defineAsyncComponent(() => import('@/components/StyleEditorPanel.vue'))
 const StylePackageDialog = defineAsyncComponent(() => import('@/components/dialogs/StylePackageDialog.vue'))
+const StyleStoreDialog = defineAsyncComponent(() => import('@/components/dialogs/StyleStoreDialog.vue'))
 
 const { resolvedTheme, setThemePreference } = useThemeMode()
 const store = createEditorStore()
@@ -64,20 +67,43 @@ const partial = ref<'merge' | 'extract' | null>(null)
 const palette = ref<'commands' | 'search' | null>(null)
 const exportOperation = ref<ExportAction | null>(null)
 const stylePackageOperation = ref<'import' | 'export' | null>(null)
+const pendingStylePackageFile = shallowRef<File>()
+const styleStoreUrl = shallowRef<URL>()
 const recoveryOpen = ref(false)
 const recoveryError = ref('')
 const basemapDialog = ref(false)
 let basemapRequest: { replace?: number; current: () => boolean } | undefined
 const confirmation = shallowRef<Confirmation & { resolve(value: boolean): void }>()
 const fileConflict = shallowRef<{ name: string; resolve(value: ConflictChoice): void }>()
-const editDialog = shallowRef<{ type: 'rotate'; targets: ObjectRef[] } | { type: 'split'; id: number; options: { value: string; label: string }[] }>()
+type SplitOption = { value: string; label: string; nodeId: number }
+const editDialog = shallowRef<{ type: 'rotate'; targets: ObjectRef[] } | { type: 'split'; id: number; options: Map<string, SplitOption> }>()
 const operationValue = ref('')
 const splitName = ref('')
+const splitSearch = ref('')
+const splitPage = ref(1)
+const splitPageSize = 50
+const splitOptions = computed(() => editDialog.value?.type === 'split' ? editDialog.value.options : undefined)
+const filteredSplitOptions = computed(() => {
+  const options = splitOptions.value
+  if (!options) return []
+  const text = splitSearch.value.trim().toLocaleLowerCase()
+  const ordered = [...options.values()]
+  return text ? ordered.filter(option => option.label.toLocaleLowerCase().includes(text) || String(option.nodeId) === text) : ordered
+})
+const splitPages = computed(() => Math.max(1, Math.ceil(filteredSplitOptions.value.length / splitPageSize)))
+const splitPageOptions = computed(() => {
+  const options = filteredSplitOptions.value.slice((splitPage.value - 1) * splitPageSize, splitPage.value * splitPageSize)
+  const selected = splitOptions.value?.get(operationValue.value)
+  if (selected && !options.includes(selected)) options.unshift(selected)
+  return options
+})
+watch(splitSearch, () => { splitPage.value = 1 }, { flush: 'sync' })
 const operationError = ref('')
 const coordinates = ref<HTMLElement>()
 const workspace = ref<HTMLElement>()
-// Mount on demand and retain dialog preferences for the session.
+// Mount on demand and retain panel and dialog state for the session.
 const afterOpen = (open: () => boolean) => computed<boolean>(opened => opened || open())
+const mountStyles = afterOpen(() => editing.value && panel.value === 'styles')
 const mountAbout = afterOpen(() => about.value)
 const mountNumbering = afterOpen(() => numbering.value)
 const mountPartial = afterOpen(() => partial.value !== null)
@@ -169,7 +195,7 @@ useBackHandler(computed(() => mobile.value && (drawerOpen.value || inspectorVisi
 }, 150)
 const desktopContentOpen = ref(panel.value === 'content')
 const contentVisible = computed(() => editing.value && (mobile.value ? panel.value === 'content' : desktopContentOpen.value))
-const auxiliaryVisible = computed(() => editing.value && (panel.value === 'layers' || panel.value === 'styles' || panel.value === 'toolbox'))
+const auxiliaryVisible = computed(() => editing.value && (panel.value === 'layers' || panel.value === 'toolbox'))
 const layoutEnabled = computed(() => !mobile.value && editing.value)
 const compactDocks = window.matchMedia('(max-width: 1120px)')
 const sharedDock = ref(compactDocks.matches)
@@ -223,7 +249,7 @@ const basemaps = computed(() => basemapDialog.value && info.value && map.value ?
 }).items as Annotation[] : [])
 const commandItems = computed(() => ([
   ['search', '搜索全图'], ['open', '打开 RAILX', 'Ctrl / ⌘ + O'],
-  ['converter', '通过 x2railx 转换项目'], ['recovery', '本地恢复副本'],
+  ['converter', '导入其他编辑器项目'], ['recovery', '本地恢复副本'],
   ['recover-file', '恢复 RAILX 文件'], ['save-copy', '下载 RAILX 副本'],
   ['export-png', '导出 PNG'], ['export-svg', '导出 SVG'], ['print', '印刷排版 / PDF'],
   ['preferences', '偏好设置'], ['about', '关于'], ['help', '帮助'],
@@ -244,7 +270,7 @@ const commandItems = computed(() => ([
     ['toolbox:replace', '查找替换', 'Ctrl / ⌘ + H'], ['toolbox:names', '随机地名'], ['toolbox:pinyin', '批量拼音'],
     ['toolbox:worksheet', '站序工作表'], ['toolbox:spacing', '等距整理'], ['toolbox:geometry', '区间走线'],
     ['toolbox:mileage', '里程与票价'], ['toolbox:routes', '路线查询'], ['toolbox:audit', '项目检查'], ['toolbox:history', '操作历史'],
-    ['import-styles', '导入样式包'], ['export-styles', '导出样式包'],
+    ['style-store', '样式商店'], ['import-styles', '导入样式包'], ['export-styles', '导出样式包'],
   ] : []),
 ]) as [string, string, string?][])
 
@@ -345,7 +371,12 @@ async function action(id: string, point?: Point) {
     return
   }
   if (!editing.value) return
+  if (id === 'style-store') {
+    openStyleStore()
+    return
+  }
   if (id === 'import-styles' || id === 'export-styles') {
+    pendingStylePackageFile.value = undefined
     stylePackageOperation.value = id === 'import-styles' ? 'import' : 'export'
     return
   }
@@ -431,9 +462,7 @@ async function action(id: string, point?: Point) {
         .filter(item => item.collection === 'nodes' && map.value?.get(item)?.station === true)
         .map(item => item.id)
       if (stationIds.length < 2) { store.setError(t('请至少选择两个车站')); break }
-      const result = await store.perform(instance => instance.create('interchanges', {
-        nodeIds: stationIds, mapLayerId: store.layer.value, connectionType: 4,
-      }))
+      const result = await store.connectStations(stationIds, 4)
       if (result) {
         store.select([{ collection: 'interchanges', id: result.id }])
         toast.success(t('已合并为站簇'))
@@ -464,12 +493,6 @@ async function action(id: string, point?: Point) {
         }
         svgIconFile.value?.click()
       }
-      break
-    case 'new-drawing-station-style':
-      store.styleTarget.value = undefined
-      store.newDrawingStationStyle.value++
-      panel.value = 'styles'
-      if (mobile.value) { propertiesOpen.value = false; drawerOpen.value = true }
       break
     case 'focus-placement':
       if (mobile.value) { propertiesOpen.value = false; drawerOpen.value = false }
@@ -544,17 +567,21 @@ function splitLine(id: number) {
   if (!instance || !path) return
   if (store.isLocked({ collection: 'paths', id })) { toast.info(t('对象已锁定，请先解锁')); return }
   if (path.nodeIds.length < 3) { toast.info(t('线路至少需要 3 个节点才能拆分')); return }
-  const options = path.nodeIds.slice(1, -1).flatMap((nodeId, idx) => {
-    const pos = idx + 2
-    const node = instance.get({ collection: 'nodes', id: nodeId })
-    if (node?.station !== true) return []
-    const name = typeof node?.name === 'string' && node.name.trim()
+  const options = new Map<string, SplitOption>()
+  for (const { index, node } of lineNodes(instance, path)) {
+    if (index === 0 || index === path.nodeIds.length - 1 || node.station !== true) continue
+    const pos = index + 1
+    const name = typeof node.name === 'string' && node.name.trim()
       ? node.name.trim()
       : t('未命名车站')
-    return [{ value: String(pos), label: `${name} · ${t('第 {0} 个节点', pos)}` }]
-  })
-  if (!options.length) { toast.info(t('请选择线路中间的车站')); return }
-  operationValue.value = options[0].value
+    const value = String(pos)
+    options.set(value, { value, label: `${name} · ${t('第 {0} 个节点', pos)}`, nodeId: node.id })
+  }
+  const first = options.keys().next().value
+  if (first === undefined) { toast.info(t('请选择线路中间的车站')); return }
+  operationValue.value = first
+  splitSearch.value = ''
+  splitPage.value = 1
   const baseName = (path.name || t('新线路')).trim()
   splitName.value = `${baseName}（${t('后段')}）`
   operationError.value = ''
@@ -569,7 +596,7 @@ async function commitOperation() {
     return
   }
   if (current.type === 'split') {
-    if (!current.options.some(option => Number(option.value) === number)) {
+    if (!current.options.has(String(number))) {
       operationError.value = t('请选择有效的起止节点')
       return
     }
@@ -844,11 +871,40 @@ function clipboardEvent(event: ClipboardEvent) {
   if (event.type === 'copy') objectClipboard.nativeCopy(event)
   else objectClipboard.nativePaste(event)
 }
+function openStyleStore() {
+  const url = embeddedStyleStoreUrl({ theme: resolvedTheme.value === 'dark' ? 'dark' : 'light', locale: locale.value })
+  if (url) {
+    stylePackageOperation.value = null
+    styleStoreUrl.value = url
+    return
+  }
+  const website = new URL(externalStyleStore)
+  website.searchParams.set('lang', locale.value)
+  website.searchParams.set('theme', resolvedTheme.value === 'dark' ? 'dark' : 'light')
+  window.open(website.href, '_blank', 'noopener,noreferrer')
+}
+function handleStylePackage(mode: 'import' | 'export' | 'store') {
+  if (mode === 'store') {
+    openStyleStore()
+    return
+  }
+  pendingStylePackageFile.value = undefined
+  stylePackageOperation.value = mode
+}
+function installStorePackage(picked: File) {
+  styleStoreUrl.value = undefined
+  pendingStylePackageFile.value = picked
+  stylePackageOperation.value = 'import'
+}
+function closeStylePackageDialog() {
+  stylePackageOperation.value = null
+  pendingStylePackageFile.value = undefined
+}
 function shortcuts(event: KeyboardEvent) {
   if (loading.value || event.defaultPrevented || event.isComposing || hasModalDialog()) return
   const key = event.key.toLowerCase()
   const typing = textTarget(event)
-  if (converter.value || confirmation.value || fileConflict.value || editDialog.value || about.value || help.value || guideOpen.value || numbering.value || partial.value || exportOperation.value || stylePackageOperation.value || basemapDialog.value || recoveryOpen.value || pendingRecovery.value) return
+  if (converter.value || styleStoreUrl.value || confirmation.value || fileConflict.value || editDialog.value || about.value || help.value || guideOpen.value || numbering.value || partial.value || exportOperation.value || stylePackageOperation.value || basemapDialog.value || recoveryOpen.value || pendingRecovery.value) return
   if (palette.value) {
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
       if (key === 'p' && event.shiftKey) {
@@ -971,7 +1027,7 @@ onBeforeUnmount(() => {
         <div class="drawer-content" :inert="!mobile || !drawerOpen">
           <VlPanel v-if="mobile && !panel" class="mobile-tools-panel" :title="t('编辑工具')" header-border>
             <template #header-right>
-              <VlIconButton icon="close" :title="t('关闭')" surface="transparent" @click="drawerOpen = false" />
+              <VlIconButton icon="close" :title="t('关闭')" :aria-label="t('关闭')" surface="transparent" @click="drawerOpen = false" />
             </template>
             <ToolRail :store="store" mobile @tool="activateTool" />
           </VlPanel>
@@ -1038,7 +1094,7 @@ onBeforeUnmount(() => {
           :dock-height="52" :half-ratio=".44" :full-ratio=".86">
           <template #dock-right>
             <VlIconButton v-if="selection.length || store.pickedInterval.value" icon="rail-locate" :title="t('定位')" :aria-label="t('定位')" surface="transparent" @click="store.fitSelection()" />
-            <VlIconButton icon="close" :title="t('关闭')" surface="transparent" @click="propertiesOpen = false" />
+            <VlIconButton icon="close" :title="t('关闭')" :aria-label="t('关闭')" surface="transparent" @click="propertiesOpen = false" />
           </template>
           <div ref="sheetHost" class="panel-host"></div>
         </VlDockSheet>
@@ -1069,15 +1125,13 @@ onBeforeUnmount(() => {
           <LayersPanel v-show="panel === 'layers'" :inert="panel !== 'layers'" :store="store" :visible="auxiliaryVisible && panel === 'layers'" @close="closePanel('layers')" @action="action" />
         </Transition>
         <Transition :name="panelTransition">
-          <StyleEditorPanel ref="stylePanel" v-show="panel === 'styles'" :inert="panel !== 'styles'" :store="store" :visible="auxiliaryVisible && panel === 'styles'" @close="closePanel('styles')"
-            @package="stylePackageOperation = $event" />
-        </Transition>
-        <Transition :name="panelTransition">
           <ToolboxPanel ref="toolboxPanel" v-show="panel === 'toolbox'" :inert="panel !== 'toolbox'"
             :store="store" :visible="auxiliaryVisible && panel === 'toolbox'" @close="closePanel('toolbox')" @focus-map="drawerOpen = false" />
         </Transition>
       </div>
     </Teleport>
+    <StyleEditorPanel v-if="mountStyles" ref="stylePanel" :store="store" :visible="editing && panel === 'styles'" @close="closePanel('styles')"
+      @package="handleStylePackage" />
     <Teleport :to="inspectorTarget" :disabled="inspectorTarget === 'body'">
       <div :ref="element => rememberWindow('inspector', element)" v-show="(inspectorVisible || mobile && !landscape) && inspectorTarget !== 'body'"
         class="workspace-panel" :data-dock="mobile ? 'mobile' : inspectorFloating ? 'float' : inspectorDock"
@@ -1104,7 +1158,10 @@ onBeforeUnmount(() => {
     <NumberingDialog v-if="mountNumbering" v-model="numbering" :store="store" />
     <PartialProjectDialog v-if="mountPartial" :store="store" :operation="partial" @close="partial = null" />
     <PrintDialog v-if="mountPrint" :store="store" :operation="exportOperation" :preferences="exportPreferences" @close="exportOperation = null" />
-    <StylePackageDialog v-if="mountStylePackage" :store="store" :mode="stylePackageOperation" @close="stylePackageOperation = null" />
+    <StylePackageDialog v-if="mountStylePackage" :store="store" :mode="stylePackageOperation" :initial-file="pendingStylePackageFile"
+      @close="closeStylePackageDialog" @open-store="openStyleStore" />
+    <StyleStoreDialog v-if="styleStoreUrl" :url="styleStoreUrl" :theme="resolvedTheme === 'dark' ? 'dark' : 'light'"
+      @close="styleStoreUrl = undefined" @install="installStorePackage" />
     <RecoveryDialog v-if="mountRecovery" v-model="recoveryOpen" :busy="busy || saving" :restore-error="recoveryError" @restore="restoreLocal" />
     <ConverterDialog v-if="converter" :url="converter.url" :input="converter.input" :open-file="openConverted" @close="converter = undefined" />
     <EditorDialog v-if="confirmation" :open="true" :title="confirmation.title" :description="confirmation.description"
@@ -1137,8 +1194,13 @@ onBeforeUnmount(() => {
     </EditorDialog>
     <EditorDialog :open="!!editDialog" :title="t(editDialog?.type === 'split' ? '拆分线路' : '旋转所选对象')" @close="editDialog = undefined">
       <form class="field-stack" @submit.prevent="commitOperation">
-        <VlSelect v-if="editDialog?.type === 'split'" v-model="operationValue" :label="t('拆分位置')"
-          :options="editDialog.options" :error="operationError" />
+        <template v-if="editDialog?.type === 'split'">
+          <VlInput v-if="editDialog.options.size > splitPageSize" v-model="splitSearch" :label="t('搜索名称或 ID')" clearable
+            @keydown.enter="event => { if (!event.isComposing) event.preventDefault() }" />
+          <VlSelect v-model="operationValue" :label="t('拆分位置')" :options="splitPageOptions" :error="operationError" />
+          <VlPagination v-if="splitPages > 1" v-model:page="splitPage" :total-pages="splitPages" :max-visible="3" />
+          <VlEmptyState v-if="!filteredSplitOptions.length" compact :title="t('没有匹配对象')" />
+        </template>
         <VlInput v-else v-model="operationValue" :label="t('旋转角度')"
           :error="operationError" inputmode="decimal" autofocus />
         <VlInput v-if="editDialog?.type === 'split'" v-model="splitName" :label="t('新线路名称')" maxlength="120" />

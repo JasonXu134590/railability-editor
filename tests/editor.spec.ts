@@ -1,3 +1,4 @@
+import { BUILD as sdkBuild } from '@railability/editor-sdk'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { access, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -186,6 +187,59 @@ test.describe('bug regression', () => {
     expect((await savedProject(page)).paths?.map(path => path.nodeIds)).toEqual([[1, 2, 3], [3, 4]])
   })
 
+  test('long line numbering and splitting page the inputs and find later stations', async ({ page }) => {
+    await start(page)
+    const nodes = Array.from({ length: 230 }, (_, index) => ({
+      id: index + 1, name: `测站 ${index + 1}`, station: index !== 200, position: [index * 24, 0],
+    }))
+    await openCanvasFixture(page, '长线路编号', {
+      nodes, paths: [{ id: 300, name: '长线路', nodeIds: nodes.map(node => node.id), geometry: { kind: 'polyline' } }],
+    })
+    await page.locator('.object-results').getByRole('button', { name: '长线路', exact: true }).click()
+    const commands = page.locator('.vl-cmd-box')
+    async function openCommand(name: string) {
+      await page.keyboard.press('Control+Shift+p')
+      await commands.locator('input').fill(name)
+      await commands.getByRole('button', { name, exact: true }).click()
+      return page.getByRole('dialog', { name })
+    }
+    const numbering = await openCommand('整线编号')
+    await numbering.getByRole('textbox', { name: '线路简称' }).fill('GF')
+    await expect(numbering.locator('.numbering-list-body input')).toHaveCount(30)
+    await numbering.getByRole('textbox', { name: '测站 1', exact: true }).fill('A01')
+    const search = numbering.getByRole('textbox', { name: '搜索名称或 ID' })
+    await search.fill('测站 205')
+    const later = numbering.getByRole('textbox', { name: '测站 205', exact: true })
+    await later.fill('A01')
+    await expect(numbering.getByText('存在重复编号：A01')).toBeVisible()
+    await later.fill('A02')
+    await expect(numbering.getByText(/存在重复编号/)).toHaveCount(0)
+    await numbering.getByRole('button', { name: '应用', exact: true }).click()
+    await expect(numbering).toBeHidden()
+    expect((await savedProject(page)).paths?.[0]?.numbering).toMatchObject({ prefix: 'GF', numbers: { '1': 'A01', '205': 'A02' } })
+    const rename = await openCommand('整线编号')
+    await rename.getByRole('textbox', { name: '线路简称' }).fill('APM')
+    await rename.getByRole('button', { name: '应用', exact: true }).click()
+    await expect(rename).toBeHidden()
+    expect((await savedProject(page)).paths?.[0]?.numbering).toMatchObject({ prefix: 'APM', numbers: { '1': 'A01', '205': 'A02' } })
+
+    const split = await openCommand('拆分线路')
+    const position = split.getByRole('combobox', { name: '拆分位置' })
+    await position.click()
+    await expect(page.getByRole('option')).toHaveCount(50)
+    const splitSearch = split.getByRole('textbox', { name: '搜索名称或 ID' })
+    await splitSearch.click()
+    await splitSearch.fill('测站 205')
+    await expect(position).toHaveAttribute('aria-expanded', 'false')
+    await position.click()
+    await page.getByRole('option', { name: /^测站 205/ }).click()
+    await split.getByRole('button', { name: '应用', exact: true }).click()
+    await expect(split).toBeHidden()
+    const paths = (await savedProject(page)).paths!
+    expect(paths[0].nodeIds.at(-1)).toBe(205)
+    expect(paths[1].nodeIds[0]).toBe(205)
+  })
+
   test('refreshes the minimap with the geometry of the newly opened map', async ({ page }) => {
     await start(page)
     const line = (end: [number, number]) => ({
@@ -337,12 +391,11 @@ test.describe('bug regression', () => {
 
   async function openStylePreview(page: Page) {
     await button(page, '样式').click()
-    await page.locator('.style-panel').getByRole('button', { name: '样式包', exact: true }).click()
-    await button(page, '导入样式包').click()
+    await page.locator('.style-panel').getByRole('button', { name: '导入样式包' }).first().click()
     const dialog = page.getByRole('dialog', { name: '导入样式包' })
     const input = page.getByTestId('open-style-package')
     await input.setInputFiles({ name: 'city.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
-      schema: 'railx.styles', version: 2, name: '城市样式包',
+      schema: 'railx.styles', version: 2, meta: { packageName: 'test.city', version: '1.0' }, name: '城市样式包',
       pathStyles: [{ name: '城市线路', layers: [{ width: 10, color: '#2563eb', cap: 'round' }] }],
       stationStyles: [],
     })) })
@@ -492,9 +545,10 @@ test.describe('bug regression', () => {
     await start(page)
     const job = await page.evaluateHandle(() => {
       const post = Worker.prototype.postMessage
-      const state = { forms: 0, resume: undefined as (() => void) | undefined }
+      const state = { forms: 0, sentContext: [] as boolean[], resume: undefined as (() => void) | undefined }
       Worker.prototype.postMessage = function (request, ...rest: []) {
         if (request.tool === 'routes' && request.payload.action === 'route') {
+          state.sentContext.push(!!request.networkContext)
           const inputs = request.payload.inputs
           if (inputs['route-start'] && inputs['route-end']) {
             state.resume = () => post.call(this, request, ...rest)
@@ -520,6 +574,7 @@ test.describe('bug regression', () => {
     await expect(undo(page)).toBeEnabled()
     await job.evaluate(state => state.resume?.())
     await expect.poll(() => job.evaluate(state => state.forms)).toBe(2)
+    expect(await job.evaluate(state => state.sentContext)).toEqual([true, false, true])
     await expect(runRoute).toBeEnabled()
     await expect(panel.getByText('地图已变化，请重新运行', { exact: true })).toBeVisible()
     await expect(origin).toHaveValue('秋洲')
@@ -546,6 +601,43 @@ test.describe('bug regression', () => {
     } finally { release() }
     await expect(page.locator('html')).toHaveAttribute('lang', 'en')
     await expect(page.getByRole('combobox', { name: 'Language' })).toBeVisible()
+  })
+
+  test('Traditional Chinese follows browser settings and persists a manual preference', async ({ browser }) => {
+    const context = await browser.newContext({ locale: 'zh-Hant-HK' })
+    try {
+      const page = await context.newPage()
+      await start(page)
+      const html = page.locator('html')
+      await expect(html).toHaveAttribute('lang', 'zh-TW')
+      const title = page.getByRole('textbox', { name: '地圖名稱', exact: true })
+      const mapName = await title.inputValue()
+      await button(page, '關於 Railability').click()
+      const about = page.getByRole('dialog', { name: '關於', exact: true })
+      await about.getByRole('combobox', { name: '語言' }).click()
+      await page.getByRole('option', { name: '简体中文', exact: true }).click()
+      await expect(html).toHaveAttribute('lang', 'zh-CN')
+      await page.getByRole('dialog', { name: '关于', exact: true }).getByRole('combobox', { name: '语言' }).click()
+      await page.getByRole('option', { name: '繁體中文', exact: true }).click()
+      await expect(html).toHaveAttribute('lang', 'zh-TW')
+      await expect(about.getByText('已將介面語言切換為繁體中文。')).toBeVisible()
+      await about.getByText('更新紀錄', { exact: true }).click()
+      await expect(about.getByRole('button', { name: '1.1.0 · 2026-12-13' })).toBeVisible()
+      await expect(about.getByRole('button', { name: /2026-12-12/ })).toHaveCount(0)
+      await expect(about.getByRole('button', { name: '1.0.2 · 2026-12-11' })).toBeVisible()
+      await about.getByRole('button', { name: '1.0.1 · 2026-12-10' }).click()
+      await expect(about.getByText(/Core SDK 更新至 0\.6\.0/)).toBeVisible()
+      await page.addInitScript(() => Object.defineProperty(navigator, 'languages', { get: () => ['en'] }))
+      await page.reload()
+      await expect(html).toHaveAttribute('lang', 'zh-TW')
+      await expect(title).toHaveValue(mapName)
+      expect(await page.evaluate(() => localStorage.getItem('railx.language'))).toBe('zh-TW')
+      await button(page, '工具箱').click()
+      await button(page, '路線查詢').click()
+      await expect(page.locator('.toolbox-panel').getByRole('textbox', { name: '起點（站名或編號）' })).toBeVisible()
+    } finally {
+      await context.close()
+    }
   })
 })
 
@@ -1145,6 +1237,81 @@ test('view angle sliders and right drags preview the map before committing', asy
   await expect(undo(page)).toBeDisabled()
 })
 
+test('extension handle and drag start respect path start/end offsets', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('railx.snap', JSON.stringify({
+    alignment: false, length: false, station: false, node: false, parallel: false, grid: false,
+  })))
+  await start(page)
+  await openCanvasFixture(page, '偏移延长起点', {
+    nodes: [{ id: 1, position: [-40, 0] }, { id: 2, position: [40, 0] }, { id: 9, position: [0, -30] }],
+    paths: [{ id: 3, name: '偏移线', color: '#c71962', nodeIds: [1, 2], geometry: { kind: 'diagonal', offsetStart: 30, offsetEnd: 0 } }],
+  })
+  await button(page, '缩放比例').click()
+  await expect(page.locator('.zoom-readout')).toHaveText('100%')
+  await page.locator('.content-panel .object-results').getByRole('button', { name: '偏移线', exact: true }).click()
+  const overlay = page.locator<HTMLCanvasElement>('.editor-overlay-canvas')
+  const handleBoxes = await expect.poll(async () => overlay.evaluate(canvas => {
+    const rect = canvas.getBoundingClientRect()
+    const scale = canvas.width / rect.width
+    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+    let leftX = 0, leftY = 0, leftN = 0, rightX = 0, rightY = 0, rightN = 0
+    const mid = canvas.width / 2
+    for (let y = 0; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        const i = (y * canvas.width + x) * 4
+        if (data[i] > 180 && data[i + 1] < 60 && data[i + 2] > 70 && data[i + 3] > 200) {
+          if (x < mid) { leftX += x; leftY += y; leftN++ }
+          else { rightX += x; rightY += y; rightN++ }
+        }
+      }
+    }
+    if (!leftN || !rightN) return null
+    return {
+      left: { x: rect.left + (leftX / leftN) / scale, y: rect.top + (leftY / leftN) / scale },
+      right: { x: rect.left + (rightX / rightN) / scale, y: rect.top + (rightY / rightN) / scale },
+    }
+  })).not.toBeNull()
+  void handleBoxes
+  const handles = await overlay.evaluate(canvas => {
+    const rect = canvas.getBoundingClientRect()
+    const scale = canvas.width / rect.width
+    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data
+    let leftMinX = Infinity, leftY = 0, leftN = 0, rightY = 0, rightN = 0
+    const mid = canvas.width / 2
+    for (let y = 0; y < canvas.height; y++) {
+      for (let x = 0; x < canvas.width; x++) {
+        const i = (y * canvas.width + x) * 4
+        if (data[i] > 180 && data[i + 1] < 60 && data[i + 2] > 70 && data[i + 3] > 200) {
+          if (x < mid) { if (x < leftMinX) leftMinX = x; leftY += y; leftN++ }
+          else { rightY += y; rightN++ }
+        }
+      }
+    }
+    return {
+      left: { x: rect.left + leftMinX / scale + 9, y: rect.top + (leftY / leftN) / scale },
+      right: { y: rect.top + (rightY / rightN) / scale },
+    }
+  })
+  // Left (head) handle has offsetStart = 30, so its Y is ~30px below the un-offset right (tail) handle.
+  expect(handles.left.y - handles.right.y).toBeGreaterThan(20)
+  // Drag from the offset left handle to extend the path.
+  await page.mouse.move(handles.left.x, handles.left.y)
+  await page.mouse.down()
+  await page.mouse.move(handles.left.x - 60, handles.left.y, { steps: 5 })
+  await page.mouse.up()
+  await expect(undo(page)).toBeEnabled()
+  const project = await savedProject(page)
+  expect(project.paths![0].nodeIds).toHaveLength(3)
+  const [newNodeId, oldHeadId] = project.paths![0].nodeIds
+  const addedSpan = project.pathOverrides?.find(span => span.pathId === 3 && span.startNodeId === newNodeId && span.endNodeId === oldHeadId) as { geometry?: { offsetEnd?: number; reverse?: boolean } } | undefined
+  expect(addedSpan?.geometry?.offsetEnd).toBe(30)
+  expect(addedSpan?.geometry?.reverse).toBe(true)
+  // Single undo step reverts both the new node and the offset span atomically.
+  await undo(page).click()
+  await expect(undo(page)).toBeDisabled()
+  expect((await savedProject(page)).paths![0].nodeIds).toEqual([1, 2])
+})
+
 test('moving the pointer over empty space preserves the painted selection', async ({ page }) => {
   await page.addInitScript(() => {
     const clear = CanvasRenderingContext2D.prototype.clearRect
@@ -1406,6 +1573,43 @@ test('extending a line matches its adjacent length and keeps the selection actio
   expect(c[1]).toBeCloseTo(b[1], 6)
   await undo(page).click()
   expect((await savedProject(page)).paths![0].nodeIds).toEqual([1, 2])
+})
+
+test('extending a line with custom v2 station styles inherits the document stationStyleId without validation errors', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('railx.snap', JSON.stringify({
+      alignment: false, length: false, station: false, node: false, parallel: false, grid: false,
+    }))
+  })
+  await start(page)
+  await openCanvasFixture(page, '延长自定义车站样式', {
+    stationStyles: [{
+      id: 21, schema: 2, name: '自定义测试样式',
+      params: [{ key: 'size', type: 'number', default: 16 }],
+      layers: [{ id: 'base', shape: 'ellipse', width: '=size', height: '=size', fill: '#ffffff' }],
+    }],
+    nodes: [
+      { id: 1, station: true, name: '甲', position: [-40, 0], stationStyleId: 21, styleParams: { size: 20 } },
+      { id: 2, station: true, name: '乙', position: [40, 0], stationStyleId: 21, styleParams: { size: 20 } },
+    ],
+    paths: [{ id: 3, kind: 'rail', name: '一号线', color: '#328466', nodeIds: [1, 2], geometry: { kind: 'polyline' } }],
+  })
+  await button(page, '缩放比例').click()
+  await expect(page.locator('.zoom-readout')).toHaveText('100%')
+  const center = await position(page, .5, .5)
+  await page.mouse.click(center.x, center.y)
+  await page.mouse.move(center.x + 98, center.y)
+  await page.mouse.down()
+  await page.mouse.move(center.x + 150, center.y, { steps: 5 })
+  await page.mouse.up()
+  await expect(undo(page)).toBeEnabled()
+  const project = await savedProject(page)
+  expect(project.paths![0].nodeIds).toHaveLength(3)
+  const addedId = project.paths![0].nodeIds[2]
+  const added = project.nodes!.find(node => node.id === addedId) as Record<string, unknown> | undefined
+  expect(added?.station).toBe(true)
+  expect(added?.stationStyleId).toBe(21)
+  expect(added?.styleParams).toEqual({ size: 20 })
 })
 
 test('right-click turns an extension while the primary button is held', async ({ page }) => {
@@ -1756,11 +1960,13 @@ test('desktop panel switches preserve canvas size and respect reduced motion', a
   const search = content.getByRole('textbox', { name: '搜索对象' })
   await search.fill('保留的筛选')
 
-  const enters = await page.locator('.panel-stack > .style-panel').evaluateHandle(panel => {
+  const enters = await page.locator('.panel-stack').evaluateHandle(stack => {
     const events: string[] = []
-    const record = (event: Event) => { if (event.target === panel) events.push(event.type) }
-    panel.addEventListener('animationstart', record)
-    panel.addEventListener('transitionrun', record)
+    const record = (event: Event) => {
+      if (event.target instanceof HTMLElement && event.target.matches('.style-panel')) events.push(event.type)
+    }
+    stack.addEventListener('animationstart', record)
+    stack.addEventListener('transitionrun', record)
     return events
   })
   await button(page, '样式').click()
@@ -2518,7 +2724,7 @@ test('box selection exports a cropped PNG and retains a manual multiplier', asyn
   expect(bytes.readUInt32BE(16)).toBeGreaterThan(10)
 })
 
-test('style draft survives return and cancelling a type switch', async ({ page }) => {
+test('line style draft survives return without a station editor', async ({ page }) => {
   await start(page)
   await button(page, '样式').click()
   const panel = page.locator('.style-panel')
@@ -2529,14 +2735,23 @@ test('style draft survives return and cancelling a type switch', async ({ page }
   await panel.getByRole('button', { name: '继续编辑草稿' }).click()
   await expect(panel.getByRole('textbox', { name: '线宽' })).toHaveValue('invalid')
   await panel.getByRole('button', { name: '返回' }).click()
-  await panel.getByRole('button', { name: '车站样式', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '继续编辑' }).click()
+  await expect(panel.getByRole('button', { name: '车站样式', exact: true })).toHaveCount(0)
   await panel.getByRole('button', { name: '继续编辑草稿' }).click()
   await expect(panel.getByRole('textbox', { name: '线宽' })).toHaveValue('invalid')
   await panel.getByRole('textbox', { name: '线宽' }).fill('14')
   await panel.getByRole('button', { name: '保存样式' }).click()
   await expect(panel.getByRole('button', { name: '编辑已有' })).toBeEnabled()
   await expect(title(page)).toContainText('*')
+})
+
+test('station creation offers existing styles without a draft editor', async ({ page }) => {
+  await start(page)
+  await page.locator('.rail-bar:visible').getByRole('button', { name: '车站', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await expect(panel.getByRole('combobox', { name: '车站样式' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: '新建站点样式' })).toHaveCount(0)
+  await expect(panel.locator('.style-select-thumb > svg')).toBeVisible()
+  await expect(undo(page)).toBeDisabled()
 })
 
 test('workspace mode keeps the selected color block distinct from keyboard focus', async ({ page }) => {
@@ -2644,14 +2859,14 @@ test('320px touch tools, property sheet and long press work', async ({ browser }
     await page.touchscreen.tap(pos.x, pos.y)
     const primaryName = page.locator('.inline-editor').getByRole('textbox', { name: '主站名' })
     await expect(primaryName).toBeFocused()
-    await primaryName.fill('触屏站')
+    await primaryName.fill('触屏\n车站')
     await page.locator('.inline-editor').getByRole('button', { name: '保存' }).tap()
     await expect(primaryName).toBeHidden()
     const properties = dock.getByRole('button', { name: '属性', exact: true })
     await properties.tap()
     await expect(properties).toHaveAttribute('aria-current', 'page')
     const sheet = page.locator('.editor-sheet')
-    await expect(sheet.getByText('触屏站', { exact: true })).toBeInViewport()
+    await expect(sheet.getByText('触屏 车站', { exact: true })).toBeInViewport()
     await sheet.getByRole('button', { name: '关闭', exact: true }).tap()
     await expect(sheet).toBeHidden()
     const p = await position(page, .61, .38)
@@ -3030,28 +3245,41 @@ test('drawing shows a live segment length, Backspace removes one point, and doub
   await expect(page.locator('.content-panel .object-results .outline-name')).toHaveCount(1)
 })
 
-test('station main and secondary names commit in one undo step', async ({ page }) => {
+test('multiline station names commit in one undo step', async ({ page }) => {
   await start(page)
   await page.keyboard.press('s')
   await clickMap(page, .73, .67)
   const form = page.locator('.inline-editor')
-  await form.getByRole('textbox', { name: '主站名' }).fill('双语站')
-  await form.getByRole('textbox', { name: '副站名' }).fill('Bilingual')
-  await page.keyboard.press('Control+Enter')
+  const main = form.getByRole('textbox', { name: '主站名' })
+  const secondary = form.getByRole('textbox', { name: '副站名' })
+  await main.fill('双语')
+  await main.press('End')
+  await main.press('Enter')
+  await page.keyboard.insertText('车站')
+  await expect(main).toHaveValue('双语\n车站')
+  await secondary.fill('Bilingual')
+  await secondary.press('End')
+  await secondary.press('Enter')
+  await page.keyboard.insertText('Station')
+  await expect(secondary).toHaveValue('Bilingual\nStation')
+  await secondary.press('Control+Enter')
   await expect(form).toHaveCount(0)
+  expect((await savedProject(page)).nodes).toContainEqual(expect.objectContaining({
+    name: '双语\n车站', secondaryName: 'Bilingual\nStation',
+  }))
   async function find(text: string) {
     await page.keyboard.press('Control+k')
     const search = page.getByRole('dialog', { name: '搜索全图' })
     await search.getByRole('combobox', { name: '搜索对象' }).fill(text)
     return search
   }
-  await expect((await find('Bilingual')).getByRole('option', { name: '双语站' })).toBeVisible()
+  await expect((await find('Bilingual')).getByRole('option', { name: '双语 车站' })).toBeVisible()
   await page.keyboard.press('Escape')
   await undo(page).click()
   await expect((await find('Bilingual')).getByText('没有匹配对象')).toBeVisible()
   await page.keyboard.press('Escape')
   await redo(page).click()
-  await expect((await find('双语站')).getByRole('option', { name: '双语站' })).toBeVisible()
+  await expect((await find('车站')).getByRole('option', { name: '双语 车站' })).toBeVisible()
 })
 
 test('station properties detach only the chosen line, including on a loop', async ({ page }) => {
@@ -3069,17 +3297,22 @@ test('station properties detach only the chosen line, including on a loop', asyn
     ],
   })
   const content = page.locator('.content-panel')
-  await content.locator('.cat-primary-grid').getByRole('button', { name: /车站/ }).click()
   const station = content.getByRole('button', { name: '换乘站', exact: true })
+  await expect(async () => {
+    await content.locator(".cat-primary-grid").getByRole("button", { name: /车站/ }).click()
+    await expect(station).toBeVisible({ timeout: 800 })
+  }).toPass({ timeout: 5000 })
   await station.click()
   const inspector = page.locator('.inspector-panel')
+  const membership = inspector.getByRole('button', { name: /^所属线路/ })
+  await membership.click()
   const detach = inspector.getByRole('button', { name: '从 环线 脱离' })
   await expect(detach).toHaveCount(1)
   await expect(inspector.getByRole('button', { name: '从 支线 脱离' })).toBeVisible()
   await inspector.getByRole('button', { name: '环线', exact: true }).click()
-  await inspector.getByRole('button', { name: '更多操作', exact: true }).click()
   await expect(inspector.getByRole('button', { name: '整线编号', exact: true })).toBeVisible()
   await station.click()
+  await membership.click()
   await detach.click()
   await expect(detach).toHaveCount(0)
   await expect(inspector.getByRole('button', { name: '从 支线 脱离' })).toBeVisible()
@@ -3132,6 +3365,7 @@ test('large-map station detach skips full-project preparation and restores throu
   const content = page.locator('.content-panel')
   await content.locator('.cat-primary-grid').getByRole('button', { name: /车站/ }).click()
   await content.getByRole('button', { name: '大型换乘站', exact: true }).click()
+  await page.getByRole('button', { name: /^所属线路\s*2$/ }).click()
   const detach = button(page, '从 测试主线 脱离')
   await detach.click()
   await expect(detach).toHaveCount(0)
@@ -3241,15 +3475,96 @@ test('typing a station name previews both labels without editing history', async
   await page.keyboard.press('Enter')
   const form = page.locator('.inline-editor')
   const main = form.getByRole('textbox', { name: '主站名' })
-  await main.fill('Draft station')
-  await form.getByRole('textbox', { name: '副站名' }).fill('Draft subtitle')
-  await expect.poll(() => painted.evaluate(labels => [...labels])).toEqual(expect.arrayContaining(['Draft station', 'Draft subtitle']))
+  await main.fill('Draft station\nSecond line')
+  await form.getByRole('textbox', { name: '副站名' }).fill('Draft subtitle\nSecond subtitle')
+  await expect.poll(() => painted.evaluate(labels => [...labels])).toEqual(expect.arrayContaining([
+    'Draft station', 'Second line', 'Draft subtitle', 'Second subtitle',
+  ]))
   await expect(result).toBeVisible()
   await expect(undo(page)).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(form).toHaveCount(0)
   expect((await savedProject(page)).nodes?.find(node => node.id === 1)).toMatchObject({ name: 'Original', secondaryName: 'Original subtitle' })
+  const property = page.locator('.inspector-panel').getByRole('textbox', { name: '站名', exact: true })
+  await property.fill('Station')
+  await property.press('End')
+  await property.press('Enter')
+  await page.keyboard.insertText('Name')
+  await expect(property).toHaveValue('Station\nName')
+  await expect(undo(page)).toBeDisabled()
+  await property.press('Control+Enter')
+  await expect(undo(page)).toBeEnabled()
+  expect((await savedProject(page)).nodes?.find(node => node.id === 1)?.name).toBe('Station\nName')
   await painted.dispose()
+})
+
+test('multiline primary station names keep independent secondary labels clear in preview and SVG', async ({ page }) => {
+  await start(page)
+  const labelLayout = {
+    main: { offset: [0, 0], anchor: [0, 1], size: 24, lineHeight: 28 },
+    secondary: { offset: [0, 28], anchor: [0, 1], size: 16, lineHeight: 19 },
+  }
+  await openCanvasFixture(page, '主副站名间距', {
+    nodes: [{ id: 1, station: true, name: 'Primary', secondaryName: 'Secondary', position: [100, 100], labelLayout }],
+  })
+  const content = page.locator('.content-panel')
+  await content.locator('.cat-primary-grid').getByRole('button', { name: /车站/ }).click()
+  await content.getByRole('button', { name: 'Primary', exact: true }).click()
+  const painted = await page.evaluateHandle(() => {
+    const labels = new Map<string, [top: number, bottom: number]>()
+    const original = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      if (this.canvas.classList.contains('editor-overlay-canvas')) {
+        const [text, x, y] = args
+        const metrics = this.measureText(text)
+        const transform = this.getTransform()
+        labels.set(text, [
+          transform.transformPoint({ x, y: y - metrics.actualBoundingBoxAscent }).y,
+          transform.transformPoint({ x, y: y + metrics.actualBoundingBoxDescent }).y,
+        ])
+      }
+      original.apply(this, args)
+    }
+    return labels
+  })
+  await page.locator('.map-host .surface').press('Enter')
+  const form = page.locator('.inline-editor')
+  await form.getByRole('textbox', { name: '主站名' }).fill('Primary\nSecond line')
+  await expect.poll(() => painted.evaluate(labels => {
+    const main = labels.get('Second line')
+    const secondary = labels.get('Secondary')
+    return main && secondary ? secondary[0] - main[1] : Number.NEGATIVE_INFINITY
+  })).toBeGreaterThan(0)
+  await painted.dispose()
+  await form.getByRole('button', { name: '保存' }).click()
+  await expect(form).toBeHidden()
+  expect((await savedProject(page)).nodes?.[0]).toMatchObject({ name: 'Primary\nSecond line', labelLayout })
+
+  await page.keyboard.press('Control+Shift+p')
+  const commands = page.getByPlaceholder('搜索编辑命令')
+  await commands.fill('导出 SVG')
+  await commands.press('Enter')
+  const download = page.waitForEvent('download')
+  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  const svg = await readFile((await (await download).path())!, 'utf8')
+  const gap = await page.evaluate(source => {
+    const parsed = new DOMParser().parseFromString(source, 'image/svg+xml')
+    const image = document.importNode(parsed.documentElement, true)
+    image.setAttribute('style', 'position: fixed; left: -10000px; top: 0')
+    document.body.append(image)
+    try {
+      const labels = Array.from(image.querySelectorAll('text'))
+      const main = labels.find(label => label.textContent === 'Second line')
+      const secondary = labels.find(label => label.textContent === 'Secondary')
+      if (!main || !secondary) return null
+      const mainBox = main.getBBox()
+      const secondaryBox = secondary.getBBox()
+      const bottom = new DOMPoint(mainBox.x, mainBox.y + mainBox.height).matrixTransform(main.getCTM()!).y
+      const top = new DOMPoint(secondaryBox.x, secondaryBox.y).matrixTransform(secondary.getCTM()!).y
+      return top - bottom
+    } finally { image.remove() }
+  }, svg)
+  expect(gap).toBeGreaterThan(0)
 })
 
 test('text labels preview inline and in Properties without rebuilding the scene for each input', async ({ page }) => {
@@ -3433,6 +3748,37 @@ test('content categories show counts and inline layer creation uses the app conf
   await row.getByRole('button', { name: '删除', exact: true }).click()
   await confirmation.getByRole('button', { name: '删除', exact: true }).click()
   await expect(row).toHaveCount(0)
+})
+
+test('many layers count all object categories and refresh after moving a line and undoing', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, '多图层统计', {
+    mapLayers: Array.from({ length: 12 }, (_, index) => ({ id: 50 + index, name: `计数图层 ${index + 1}` })),
+    nodes: [
+      { id: 1, position: [0, 0], station: true, name: '默认站' },
+      { id: 2, position: [200, 0], station: true, name: '图层车站', mapLayerId: 50 },
+    ],
+    paths: [{ id: 3, name: '移动这条线路', nodeIds: [1, 2], geometry: { kind: 'polyline' }, mapLayerId: 50 }],
+    annotations: [{ id: 4, text: '隐藏文字', position: [100, 100], mapLayerId: 50, visible: false }],
+    interchanges: [{ id: 5, nodeIds: [1, 2], mapLayerId: 50 }],
+  })
+  await page.locator('.object-results').getByRole('button', { name: '移动这条线路', exact: true }).click()
+  await page.locator('.rail-bar:visible').getByRole('button', { name: '图层与方案', exact: true }).click()
+  const layers = page.locator('.layers-panel')
+  const badge = (name: string) => layers.locator('.layer-row').filter({ has: page.getByText(name, { exact: true }) }).locator('.outline-name .vl-badge')
+  await expect(badge('默认图层')).toHaveText('1')
+  await expect(badge('计数图层 1')).toHaveText('4')
+  await expect(badge('计数图层 2')).toHaveText('0')
+  await layers.getByRole('combobox', { name: '目标图层' }).click()
+  await page.getByRole('option', { name: '计数图层 2', exact: true }).click()
+  await layers.getByRole('button', { name: '移入目标图层（1）', exact: true }).click()
+  await expect(badge('默认图层')).toHaveText('0')
+  await expect(badge('计数图层 1')).toHaveText('1')
+  await expect(badge('计数图层 2')).toHaveText('4')
+  await undo(page).click()
+  await expect(badge('默认图层')).toHaveText('1')
+  await expect(badge('计数图层 1')).toHaveText('4')
+  await expect(badge('计数图层 2')).toHaveText('0')
 })
 
 test('a 1024px workbench keeps the first object and search controls visible', async ({ page }) => {
@@ -3782,6 +4128,70 @@ test('a custom SVG can be imported into the icon library before placement and re
   expect((await savedProject(page)).icons![0].assetId).toBe(before.icons![0].assetId)
 })
 
+test('imported icon pack icons appear in the media panel, preview in Content, and omit icon locks', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Icon pack workflow', {})
+  await page.locator('.rail-bar:visible').getByRole('button', { name: '图标图片' }).click()
+  const inspector = page.locator('.inspector-panel')
+  await inspector.getByRole('button', { name: '导入图标包', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '导入样式包' })
+  const payload = {
+    schema: 'railx.styles', version: 2, name: '城市交通', meta: { packageName: 'test.pack.icons', version: '1.0.0' },
+    pathStyles: [], stationStyles: [],
+    icons: [{
+      name: '高铁站', resourceKey: 'hsr',
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="4" y="4" width="24" height="24" rx="4" fill="#1d4ed8"/></svg>',
+    }],
+  }
+  await page.getByTestId('open-style-package').setInputFiles({
+    name: 'city-icons.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)),
+  })
+  await dialog.getByRole('button', { name: '导入所选样式' }).click()
+  await expect(dialog).toBeHidden()
+
+  const projectGrid = inspector.locator('.project-icon-grid')
+  const hsrButton = projectGrid.getByRole('button', { name: '高铁站' })
+  await expect(hsrButton).toBeVisible()
+  await expect(hsrButton.locator('.project-icon-art :is(svg, img)')).toBeVisible()
+  await hsrButton.click()
+  await clickMap(page, .45, .55)
+  const afterPlace = await savedProject(page)
+  const importedIcon = afterPlace.icons?.find(item => item.name === '高铁站')
+  expect(importedIcon).toBeDefined()
+  expect(afterPlace.annotations?.some(item => item.iconId === importedIcon?.id)).toBe(true)
+
+  const content = page.locator('.content-panel')
+  await chooseContentCategory(page, '图标')
+  const iconRow = content.locator('.object-results li').filter({ has: button(page, '高铁站') })
+  await expect(iconRow.locator('.outline-thumb :is(svg, img)')).toBeVisible()
+  await expect(iconRow.getByRole('button', { name: '锁定', exact: true })).toHaveCount(0)
+  await iconRow.getByRole('button', { name: '高铁站' }).click()
+  await expect(inspector.locator('.object-actions').getByRole('button', { name: '锁定', exact: true })).toHaveCount(0)
+  await expect(inspector.locator('.icon-resource-details').getByRole('button', { name: '放置图标', exact: true })).toBeVisible()
+
+  const dropAt = await position(page, .6, .55)
+  await page.evaluate(async at => {
+    const bitmap = new OffscreenCanvas(32, 32)
+    const ctx = bitmap.getContext('2d')!
+    ctx.fillStyle = '#16a34a'
+    ctx.fillRect(0, 0, 32, 32)
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([await bitmap.convertToBlob()], '测试图片.png', { type: 'image/png' }))
+    document.querySelector('.map-host')!.dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer: transfer,
+      clientX: at.x, clientY: at.y,
+    }))
+  }, dropAt)
+  await expect(inspector.locator('.panel-heading strong')).toContainText('测试图片')
+  await expect(inspector.locator('.icon-resource-preview.is-media img')).toBeVisible()
+
+  await chooseContentCategory(page, '图片')
+  const imageRow = content.locator('.object-results li').filter({ has: button(page, '测试图片.png') })
+  await expect(imageRow.locator('.outline-thumb.is-media img')).toBeVisible()
+  const placedIconRow = content.locator('.object-results li').filter({ has: button(page, '高铁站') })
+  await expect(placedIconRow.locator('.outline-thumb :is(svg, img)')).toBeVisible()
+})
+
 test('drawing previews built-in line and station styles without an edit and saves their references', async ({ page }) => {
   await start(page)
   await openCanvasFixture(page, 'Drawing styles', { settings: { defaultLineStyleId: 'builtin:dash' } })
@@ -3836,7 +4246,7 @@ test('a station style applies to unique stations along the selected line and und
   await panel.getByRole('button', { name: '样式', exact: true, expanded: false }).click()
   await panel.getByRole('combobox', { name: '沿线站点样式' }).click()
   await page.getByRole('option', { name: '菱形', exact: true }).click()
-  await button(page, '应用到沿途车站').click()
+  await expect(panel.getByRole('button', { name: '应用到沿途车站' })).toHaveCount(0)
   await expect(panel.getByRole('status')).toContainText('已更新 2 个车站')
   expect((await savedProject(page)).nodes?.map(node => node.stationStyleId))
     .toEqual(['builtin:diamond', 'builtin:diamond', undefined])
@@ -4988,28 +5398,46 @@ test('moves, resizes and docks desktop panels without losing their inputs', asyn
 test('imports selected RAILS styles atomically and exports portable packages', async ({ page }, info) => {
   await start(page)
   await button(page, '样式').click()
-  await page.locator('.style-panel').getByRole('button', { name: '样式包', exact: true }).click()
-  await button(page, '导入样式包').click()
+  await page.locator('.style-panel').getByRole('button', { name: '导入样式包' }).first().click()
   const dialog = page.getByRole('dialog', { name: '导入样式包' })
   const payload = {
-    schema: 'railx.styles', version: 2, name: '城市样式包',
+    schema: 'railx.styles', version: 2, meta: { packageName: 'test.city', version: '1.0' }, name: '城市样式包',
     pathStyles: [
       { name: '城市线路', layers: [{ width: 10, color: '#2563eb', cap: 'round' }] },
       { name: '排除线路', layers: [{ width: 4, color: '#010203' }] },
     ],
-    stationStyles: [{ name: '城市车站', layers: [{ shape: 'ellipse', width: 26, height: 26, fill: '#ffffff' }] }],
+    stationStyles: [{
+      name: '城市车站', schema: 2, context: true,
+      collections: [{ name: 'routes', from: 'lines', sortBy: 'item.name', value: 'item.width' }],
+      clusterOrigin: ['=cluster.circle.x', '=cluster.circle.y'],
+      layers: [
+        { id: 'base', shape: 'ellipse', width: '=26+2*cluster.radius', height: 26, fill: '#ffffff' },
+        { id: 'dot', shape: 'ellipse', repeat: { over: 'routes', count: 8 }, width: 4, height: 4,
+          x: '=distribute(-8,8,i,count)', fill: '=item.color' },
+      ],
+    }],
     defaults: { settings: { stationNameSize: 26 } },
   }
   const input = page.getByTestId('open-style-package')
   await input.setInputFiles({ name: 'invalid.rails', mimeType: 'application/json', buffer: Buffer.from('{"incomplete":') })
   await expect(dialog.getByRole('alert')).toContainText('样式包损坏')
   await expect(undo(page)).toBeDisabled()
+  const brokenStation = {
+    schema: 2, name: '格式错误的车站', layers: [{ shape: 'ellipse' }],
+    params: [{ key: 'size', type: 'number' }, { key: 'size', type: 'number' }],
+  }
+  await input.setInputFiles({ name: 'invalid-station.rails', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ ...payload, stationStyles: [brokenStation] })) })
+  await expect(dialog.getByRole('alert')).toContainText('车站样式参数或变体定义无效')
+  await expect(dialog.getByRole('button', { name: '导入所选样式' })).toBeDisabled()
+  await expect(undo(page)).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: /城市线路/ })).toHaveCount(0)
   await input.setInputFiles({ name: 'city.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) })
   await expect(dialog.getByText('城市样式包', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: /城市线路/, pressed: true })).toBeVisible()
   await dialog.getByRole('button', { name: /排除线路/, pressed: true }).click()
   await expect(dialog.getByRole('button', { name: /排除线路/, pressed: false })).toBeVisible()
-  await dialog.getByRole('button', { name: '车站样式', exact: true }).click()
+  await dialog.getByRole('button', { name: /^车站样式( \(1\))?$/ }).click()
   await expect(dialog.getByRole('button', { name: /城市车站/, pressed: true })).toBeVisible()
   await page.screenshot({ path: info.outputPath('rails-preview.png') })
   await dialog.getByRole('button', { name: '导入所选样式' }).click()
@@ -5022,6 +5450,8 @@ test('imports selected RAILS styles atomically and exports portable packages', a
     await expect(button(page, '保存')).toBeEnabled()
     return readNativeProject(page, await readFile((await download.path())!))
   }
+  const manager = page.getByRole('dialog', { name: '样式管理' })
+  await manager.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(page.locator('.vl-dialog-overlay')).toHaveCount(0)
   await undo(page).press('Enter', { delay: 45 })
   await expect(undo(page)).toBeDisabled()
@@ -5036,9 +5466,11 @@ test('imports selected RAILS styles atomically and exports portable packages', a
   const imported = project.pathStyles?.find(style => style.name === '城市线路')
   expect(imported?.stylePackage).toMatchObject({ name: '城市样式包' })
   expect(project.pathStyles?.some(style => style.name === '排除线路')).toBe(false)
-  expect(project.stationStyles?.some(style => style.name === '城市车站')).toBe(true)
+  expect(project.stationStyles?.find(style => style.name === '城市车站')).toMatchObject(payload.stationStyles[0])
   expect(project.settings?.stationNameSize).not.toBe(26)
-  await button(page, '导出样式包').click()
+  await button(page, '样式').click()
+  await expect(manager.getByRole('option', { name: /城市样式包/ })).toBeVisible()
+  await manager.getByRole('button', { name: '导出样式包' }).first().click()
   const exportDialog = page.getByRole('dialog', { name: '导出样式包' })
   await exportDialog.getByRole('textbox', { name: '样式包名称' }).fill('样式副本')
   await exportDialog.getByRole('textbox', { name: '搜索样式' }).fill('城市线路')
@@ -5048,7 +5480,7 @@ test('imports selected RAILS styles atomically and exports portable packages', a
   const packageFile = await exported
   expect(packageFile.suggestedFilename()).toBe('样式副本.rails')
   const decoded = JSON.parse(await readFile((await packageFile.path())!, 'utf8'))
-  expect(decoded).toMatchObject({ schema: 'railx.styles', version: 1, build: expect.any(Number), name: '样式副本', stationStyles: [] })
+  expect(decoded).toMatchObject({ schema: 'railx.styles', version: 2, build: expect.any(Number), name: '样式副本', stationStyles: [] })
   expect(decoded.pathStyles).toHaveLength(1)
   expect(decoded.pathStyles[0]).toMatchObject({ name: '城市线路', layers: [{ width: 10, color: '#2563eb' }] })
   await expect(title(page)).not.toContainText('*')
@@ -5126,6 +5558,8 @@ test('style preview moves layers and undoes a draft without changing the map unt
   await page.screenshot({ path: info.outputPath('style-preview.png') })
   await style.getByRole('button', { name: '保存样式' }).click()
   await expect(undo(page)).toBeEnabled()
+  await page.getByRole('dialog', { name: '样式管理' }).getByRole('button', { name: '关闭' }).click()
+  await expect(page.getByRole('dialog', { name: '样式管理' })).toBeHidden()
   const pending = page.waitForEvent('download')
   await button(page, '保存').click()
   const download = await pending
@@ -5165,52 +5599,46 @@ test('line style hatches preview natively and preserve invalid draft inputs acro
   await panel.getByRole('textbox', { name: '图案角度 3' }).fill('37')
   await panel.getByRole('button', { name: '保存样式' }).click()
   await expect(undo(page)).toBeEnabled()
+  await page.getByRole('dialog', { name: '样式管理' }).getByRole('button', { name: '关闭' }).click()
+  await expect(page.getByRole('dialog', { name: '样式管理' })).toBeHidden()
   const project = await savedProject(page)
   expect(project.pathStyles?.find(style => style.name === '图案样式')?.layers[0].hatch)
     .toMatchObject({ width: 9, height: 4, angles: [45, -45, 37] })
   await patterns.dispose()
 })
 
-test('station style SVG layers upload into the draft and reopen with preview and replace support', async ({ page }) => {
+test('station parameter reset uses every selected station and respects locks', async ({ page }) => {
   await start(page)
-  await button(page, '样式').click()
-  const panel = page.locator('.style-panel')
-  await panel.getByText('车站样式', { exact: true }).first().click()
-  await panel.getByRole('button', { name: '新建样式' }).click()
-  await panel.getByRole('textbox', { name: '样式名称' }).fill('SVG 站标')
-  const previews = await panel.locator('.style-preview').evaluateHandle(canvas => {
-    const count = { images: 0 }
-    const draw = CanvasRenderingContext2D.prototype.drawImage
-    CanvasRenderingContext2D.prototype.drawImage = function (...args) {
-      if (this.canvas === canvas) count.images++
-      return draw.apply(this, args)
-    }
-    return count
+  await openCanvasFixture(page, 'Station overrides', {
+    nodes: ['Alpha', 'Beta', 'Gamma'].map((name, index) => ({
+      id: index + 1, name, position: [index * 120, 0], station: true, locked: index === 2,
+      stationStyleId: 'builtin:jr', styleParams: index ? { gap: 20 + index, subSize: 9 } : {},
+    })),
   })
-  const upload = async (label: string, color: string) => {
-    const chooser = page.waitForEvent('filechooser')
-    await panel.getByRole('button', { name: label, exact: true }).click()
-    await (await chooser).setFiles({
-      name: 'marker.svg', mimeType: 'image/svg+xml',
-      buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="40" height="20" fill="${color}"/></svg>`),
-    })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  for (const name of ['Beta', 'Gamma', 'Alpha']) {
+    await content.getByRole('button', { name, exact: true }).click({ modifiers: name === 'Beta' ? [] : ['Control'] })
   }
-  await upload('添加 SVG 图层', '#de4a23')
-  await expect.poll(() => previews.evaluate(count => count.images)).toBeGreaterThan(0)
-  await expect(undo(page)).toBeDisabled()
-  await panel.getByRole('button', { name: '保存样式' }).click()
-  await expect(undo(page)).toBeEnabled()
+  const panel = page.locator('.inspector-panel .style-section-card')
+  await expect(panel).toContainText('可编辑 2 站，已锁定 1 站')
+  const row = panel.locator('.style-param-item').filter({ hasText: '站外文字间距' })
+  await expect(row).toContainText('已覆盖 2 站')
+  await row.getByRole('button', { name: '恢复继承' }).click()
+  await expect(row).toContainText('已覆盖 1 站')
+  await expect(row.getByRole('button', { name: '恢复继承' })).toBeDisabled()
+  const slider = row.getByRole('slider')
+  await slider.dispatchEvent('pointerdown', { pointerId: 7, button: 0 })
+  await slider.fill('33')
+  await expect(row).toContainText('已覆盖 3 站')
+  await expect(row).toContainText('混合')
+  await slider.dispatchEvent('pointerup', { pointerId: 7 })
+  await expect(row).toContainText('已覆盖 3 站')
+  await undo(page).click()
+  await expect(row).toContainText('已覆盖 1 站')
   const saved = await savedProject(page)
-  const style = saved.stationStyles?.find(style => style.name === 'SVG 站标')
-  expect(style?.layers[0]).toMatchObject({ shape: 'svg', width: 24, height: 12, assetId: expect.any(String) })
-  await panel.getByRole('button', { name: '编辑已有', exact: true }).click()
-  const source = panel.getByRole('textbox', { name: 'SVG', exact: true })
-  await expect(source).toHaveValue(/#de4a23/)
-  await upload('替换 SVG', '#12a05b')
-  await expect(source).toHaveValue(/#12a05b/)
-  await panel.getByRole('button', { name: '撤销样式修改' }).click()
-  await expect(source).toHaveValue(/#de4a23/)
-  await previews.dispose()
+  expect(saved.nodes!.find(n => n.id === 2)?.styleParams).toEqual({ subSize: 9 })
+  expect(saved.nodes!.find(n => n.id === 3)?.styleParams).toEqual({ gap: 22, subSize: 9 })
 })
 
 test('the line context menu creates a linked badge at the clicked point and supports undo', async ({ page }) => {
@@ -5576,6 +6004,12 @@ test('worksheet pastes bilingual rows as a draft and navigates the same column',
   })
   await expect(names.first()).toHaveValue('海边')
   await expect(secondary.nth(1)).toHaveValue('Hills')
+  await expect(page.getByText('已修改 2 站', { exact: true })).toBeVisible()
+  const startNode = page.getByRole('spinbutton', { name: '起始节点序号' })
+  await startNode.fill('2')
+  await expect(page.getByText('已修改 1 站', { exact: true })).toBeVisible()
+  await startNode.fill('1')
+  await expect(page.getByText('已修改 2 站', { exact: true })).toBeVisible()
   await secondary.first().press('Enter')
   await expect(secondary.nth(1)).toBeFocused()
   await secondary.nth(1).press('Shift+Enter')
@@ -5712,8 +6146,8 @@ test('embedded conversion opens a native file only from the active converter fra
   await page.goto(local.href)
   await expect(page.locator('.stage-bottom-bar')).toBeVisible()
   await button(page, '文件').click()
-  await menu(page, '通过 x2railx 转换项目').click()
-  const dialog = page.getByRole('dialog', { name: '通过 x2railx 转换项目' })
+  await menu(page, '导入其他编辑器项目').click()
+  const dialog = page.getByRole('dialog', { name: '导入其他编辑器项目' })
   const iframe = dialog.locator('iframe')
   await expect(iframe).toHaveAttribute('src', new RegExp(encodeURIComponent(local.origin)))
   const bytes = [...await readFile('public/default.railx')]
@@ -5764,7 +6198,7 @@ test('x2railx converts a dropped source and opens results from the dialog and st
     transfer.items.add(new File([source], '转换来源.json', { type: 'application/json' }))
     window.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true }))
   }, rmp)
-  const dialog = page.getByRole('dialog', { name: '通过 x2railx 转换项目' })
+  const dialog = page.getByRole('dialog', { name: '导入其他编辑器项目' })
   const open = dialog.frameLocator('iframe').getByRole('button', { name: '在编辑器中打开' })
   await expect(open).toBeVisible()
   await open.click()
@@ -5785,7 +6219,7 @@ test('x2railx converts a dropped source and opens results from the dialog and st
   await expect(titleInput(editor)).toHaveValue('x2railx 地图')
   await expect(undo(editor)).toBeDisabled()
   await button(editor, '文件').click()
-  await menu(editor, '通过 x2railx 转换项目').click()
+  await menu(editor, '导入其他编辑器项目').click()
   await expect(editor.frameLocator('.converter-frame').getByText('选择地图文件')).toBeVisible()
 })
 
@@ -7249,4 +7683,1571 @@ test('a touch resize keeps the SVG artwork and updates the placed icon size once
     const reverted = await read()
     expect(reverted.annotations!.find(item => item.id === original.id)).toEqual(original)
   } finally { await context.close() }
+})
+
+test('drawing terrain closes its loop on finish and when clicking back on the starting vertex', async ({ page }) => {
+  await start(page)
+  const saveProject = async () => {
+    const downloading = page.waitForEvent('download')
+    await page.keyboard.press('Control+s')
+    return readNativeProject(page, await readFile((await (await downloading).path())!))
+  }
+
+  // 1. Filled terrain with default geometry closes automatically on finish (no missing edge in preview or saved path)
+  await page.locator('.rail-bar:visible').getByRole('button', { name: '绘线', exact: true }).click()
+  await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'line')
+  const inspector = page.locator('.inspector-panel')
+  await inspector.getByRole('combobox', { name: '线路类型' }).click()
+  await page.getByRole('option', { name: '地形', exact: true }).click()
+
+  const a = await position(page, .35, .35)
+  const b = await position(page, .55, .35)
+  const c = await position(page, .55, .55)
+  const d = await position(page, .35, .55)
+  await page.mouse.click(a.x, a.y)
+  await page.mouse.click(b.x, b.y)
+  await page.mouse.click(c.x, c.y)
+  await page.mouse.move(d.x, d.y)
+  // The closing edge from d back to a should already be drawn on the overlay canvas.
+  await expect.poll(() => overlayAt(page, a.x, (a.y + d.y) / 2)).toBe(true)
+  await page.mouse.click(d.x, d.y)
+  await button(page, '完成绘线').click()
+  await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'select')
+
+  const filledProject = await saveProject()
+  const filledTerrain = filledProject.paths!.at(-1)!
+  expect(filledTerrain).toMatchObject({ kind: 'terrain', filled: true })
+  expect(filledTerrain.nodeIds).toHaveLength(5)
+  expect(filledTerrain.nodeIds![0]).toBe(filledTerrain.nodeIds!.at(-1))
+  expect(new Set(filledTerrain.nodeIds).size).toBe(4)
+
+  // 2. Unfilled terrain closes and finishes when clicking back on its starting vertex
+  await page.locator('.rail-bar:visible').getByRole('button', { name: '绘线', exact: true }).click()
+  await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'line')
+  await inspector.getByRole('switch', { name: '填充区域' }).click()
+
+  const p1 = await position(page, .62, .35)
+  const p2 = await position(page, .76, .35)
+  const p3 = await position(page, .76, .55)
+  await page.mouse.click(p1.x, p1.y)
+  await page.mouse.click(p2.x, p2.y)
+  await page.mouse.click(p3.x, p3.y)
+  await page.mouse.move(p1.x + 4, p1.y + 4)
+  await expect(page.locator('.status-items').last()).toContainText('闭合')
+  await page.mouse.click(p1.x + 4, p1.y + 4)
+  await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'select')
+
+  const unfilledProject = await saveProject()
+  const unfilledTerrain = unfilledProject.paths!.at(-1)!
+  expect(unfilledTerrain).toMatchObject({ kind: 'terrain', filled: false })
+  expect(unfilledTerrain.nodeIds).toHaveLength(4)
+  expect(unfilledTerrain.nodeIds![0]).toBe(unfilledTerrain.nodeIds!.at(-1))
+  expect(new Set(unfilledTerrain.nodeIds).size).toBe(3)
+})
+
+test('mobile toolbar includes pan mode and keeps the file menu compact with grouped secondary actions', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
+  const page = await context.newPage()
+  try {
+    await start(page)
+    const segments = page.locator('.mode-segments')
+    const pan = segments.getByRole('button', { name: '拖动视图', exact: true })
+    await expect(pan).toBeVisible()
+    await pan.tap()
+    await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'pan')
+    await segments.getByRole('button', { name: '选择', exact: true }).tap()
+    await expect(page.locator('.canvas-stage')).toHaveAttribute('data-tool', 'select')
+
+    await button(page, '文件').tap()
+    const dropdown = page.locator('.top-bar .vl-dropdown-menu')
+    await expect(dropdown).toBeVisible()
+    expect(await dropdown.getByRole('menuitem').count()).toBeLessThanOrEqual(9)
+    await expect(menu(page, '导入其他编辑器项目')).toBeVisible()
+    const rect = (await dropdown.boundingBox())!
+    expect(rect.y + rect.height).toBeLessThanOrEqual(568)
+
+    await menu(page, '更多文件操作').tap()
+    const dialog = page.getByRole('dialog', { name: '更多文件操作', exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '导入合并', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '本地恢复副本', exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '关闭', exact: true }).tap()
+    await expect(dialog).toHaveCount(0)
+  } finally { await context.close() }
+})
+
+// An explicit document style keeps variant and migration tests independent of built-in recipes.
+const paddingFixture = {
+  id: 51, name: 'Test plate', schema: 2,
+  params: [
+    { key: 'padX', semanticId: 'station.padX', label: '水平内边距', type: 'number', min: 0, max: 60, default: 10 },
+    { key: 'bgColor', semanticId: 'station.bgColor', label: '底色', type: 'color', default: '#111111' },
+  ],
+  label: { bound: true, lock: true, offset: [0, 0], anchor: [0, 0], color: '#ffffff' },
+  layers: [{ id: 'bg', shape: 'roundedRect', sizing: { mode: 'fitName', padX: '=padX' }, fill: '=bgColor', strokeWidth: 0 }],
+  variants: [{ id: 'interchange', title: '换乘站', when: 'isInterchange', layerPatches: { bg: { stroke: '#ffffff', strokeWidth: 2 } } }],
+}
+
+test('multi-selected stations batch-assign styles, clean stale adaptive overrides, show mixed badges, and disable locked label placement', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station style fixes', {
+    stationStyles: [paddingFixture],
+    nodes: [
+      {
+        id: 1,
+        name: 'Alpha',
+        position: [-120, 0],
+        station: true,
+        stationStyleId: 51,
+        styleParams: { padX: 20, bgColor: '#112233' },
+        styleVariants: { interchange: true },
+      },
+      {
+        id: 2,
+        name: 'Beta',
+        position: [120, 0],
+        station: true,
+        stationStyleId: 51,
+        styleParams: { padX: 10 },
+      },
+    ],
+    paths: [{ id: 10, name: 'Line 1', nodeIds: [1, 2] }],
+  })
+
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站样式参数', exact: true }).click()
+  // Active variant badge uses human-readable title ("换乘站") rather than raw id ("interchange").
+  await expect(panel.locator('.style-chip-row')).toContainText('换乘站')
+  await expect(panel.locator('.style-chip-row')).not.toContainText('interchange')
+
+  // Locked label placement disables the 9-way station position buttons.
+  await panel.getByRole('button', { name: '站名位置', exact: true }).click()
+  await expect(panel.getByRole('group', { name: '站名方位' }).getByRole('button', { name: '上方', exact: true })).toBeDisabled()
+
+  // Multi-select both stations via Ctrl+click in outline.
+  await content.getByRole('button', { name: 'Beta', exact: true }).click({ modifiers: ['Control'] })
+  await panel.getByRole('button', { name: '车站样式参数（批量 2 站）' }).click()
+  await expect(panel.locator('.style-param-group').getByText('混合', { exact: true }).first()).toBeVisible()
+
+  // Batch-assign a non-adaptive style to both stations and verify stale schema-2 overrides are cleaned.
+  if (!await panel.getByRole('combobox', { name: '车站样式' }).isVisible()) {
+    await panel.getByRole('button', { name: '车站样式（批量 2 站）', exact: true }).click()
+  }
+  await expect(panel.locator('.style-select-thumb svg').first()).toBeVisible()
+  await panel.getByRole('combobox', { name: '车站样式' }).click()
+  await page.getByRole('option', { name: '菱形', exact: true }).click()
+
+  await expect(panel.getByText(/未沿用/)).toBeVisible()
+  await panel.getByRole('button', { name: '应用', exact: true }).click()
+  const saved = await savedProject(page)
+  const alpha = saved.nodes!.find(n => n.id === 1) as Record<string, unknown>
+  const beta = saved.nodes!.find(n => n.id === 2) as Record<string, unknown>
+  expect(alpha.stationStyleId).toBe('builtin:diamond')
+  expect(beta.stationStyleId).toBe('builtin:diamond')
+  expect(alpha.styleParams).toBeUndefined()
+  expect(alpha.styleVariants).toBeUndefined()
+  expect(beta.styleParams).toBeUndefined()
+})
+
+test('station parameter drag spanning multiple debounce intervals undoes in one step', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station drag', {
+    nodes: [{ id: 1, name: 'Alpha', position: [0, 0], station: true, stationStyleId: 'builtin:jr' }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const row = page.locator('.style-param-item').filter({ hasText: '站外文字间距' })
+  const slider = row.getByRole('slider')
+  await slider.dispatchEvent('pointerdown', { pointerId: 8, pointerType: 'touch', button: 0 })
+  await slider.fill('22')
+  await slider.dispatchEvent('pointercancel', { pointerId: 8, pointerType: 'touch' })
+  await expect(slider).toHaveValue('3')
+  await expect(undo(page)).toBeDisabled()
+  await slider.dispatchEvent('pointerdown', { pointerId: 7, button: 0 })
+  await slider.fill('18')
+  await page.waitForTimeout(180)
+  await slider.fill('25')
+  await page.waitForTimeout(180)
+  await expect(undo(page)).toBeDisabled()
+  await slider.dispatchEvent('pointerup', { pointerId: 7 })
+  await expect(undo(page)).toBeEnabled()
+  await undo(page).click()
+  await expect(slider).toHaveValue('3')
+  await expect(undo(page)).toBeDisabled()
+})
+
+test('station parameter previews explain variant order without editing the shared style', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('railx.developerMode', '1'))
+  await start(page)
+  await openCanvasFixture(page, 'Station variants', {
+    stationStyles: [paddingFixture],
+    nodes: [{ id: 1, name: 'Alpha', station: true, position: [0, 0], stationStyleId: 51 }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const card = page.locator('.style-section-card')
+  await card.getByRole('button', { name: '车站预览与变体顺序' }).click()
+  const scenes = card.locator('.station-scenes')
+  await expect(scenes.locator('strong')).toHaveCount(4)
+  await expect(scenes.locator('div').filter({ hasText: '换乘站' }).first().locator('span')).toHaveText('换乘站')
+  if (Number(sdkBuild) >= 1260) {
+    const images = scenes.locator('img')
+    await expect(images).toHaveCount(4)
+    await expect.poll(() => images.evaluateAll(list => list.every(img => (img as HTMLImageElement).naturalWidth > 0))).toBe(true)
+    expect(await images.nth(1).getAttribute('src')).not.toBe(await images.nth(2).getAttribute('src'))
+  }
+  await expect(undo(page)).toBeDisabled()
+  await card.getByRole('switch', { name: '高级参数' }).click()
+  await card.getByText('启用', { exact: true }).click()
+  await expect(scenes.locator('.source').filter({ hasText: '描边宽度' })).toContainText('换乘站')
+  await expect(undo(page)).toBeEnabled()
+  await undo(page).click()
+  await expect(scenes.locator('.source')).toHaveCount(0)
+})
+
+test('station scope keeps cluster overrides separate and shares compatible parameters across styles', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station scopes', {
+    stationStyles: [paddingFixture],
+    nodes: [
+      { id: 1, name: 'First', station: true, position: [0, 0], stationStyleId: 51,
+        clusterStyleId: 'builtin:adaptive-pill', styleParams: { padX: 16 } },
+      { id: 2, name: 'Second', station: true, position: [160, 0], stationStyleId: 'builtin:adaptive-pill' },
+    ],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'First', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  const pad = panel.getByRole('textbox', { name: '水平内边距' })
+  await panel.getByText('换乘组合', { exact: true }).click()
+  await expect(pad).toHaveValue('16')
+  await pad.fill('23')
+  await panel.getByText('站点符号', { exact: true }).click()
+  await expect(pad).toHaveValue('16')
+  await content.getByRole('button', { name: 'Second', exact: true }).click({ modifiers: ['Control'] })
+  await expect(panel.getByText('公共参数', { exact: true })).toBeVisible()
+  await expect(panel.locator('.style-param-item')).toHaveCount(2)
+  await pad.fill('28')
+  await pad.blur()
+  const data = await savedProject(page)
+  expect(data.nodes?.map(n => n.styleParams)).toEqual([{ padX: 28 }, { padX: 28 }])
+  expect(data.nodes?.[0].clusterAppearance).toMatchObject({ styleParams: { padX: 23 } })
+})
+
+test('station scope restores overrides after saving and reopening a different style', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Before switch', {
+    nodes: [{ id: 1, name: 'Alpha', position: [0,0], station: true, stationStyleId: 'builtin:jr', styleParams: { gap: 37 } }],
+  })
+  async function choose(name: string) {
+    const content = page.locator('.content-panel')
+    await content.getByRole('button', { name: /^车站/ }).click()
+    await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+    const panel = page.locator('.inspector-panel')
+    if (!await panel.getByRole('combobox', { name: '车站样式' }).isVisible()) await panel.getByRole('button', { name: '样式', exact: true }).click()
+    await panel.getByRole('combobox', { name: '车站样式' }).click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
+  await choose('菱形')
+  await page.locator('.inspector-panel').getByRole('button', { name: '应用', exact: true }).click()
+  const saved = await savedProject(page)
+  await openCanvasFixture(page, 'After switch', { nodes: saved.nodes })
+  await choose('JR 东日本')
+  await expect(page.getByRole('textbox', { name: '站外文字间距' })).toHaveValue('37')
+})
+
+test('station scope preview is non-destructive until applied and reports layer sources', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('railx.developerMode', '1'))
+  await start(page)
+  await openCanvasFixture(page, 'Preview', {
+    nodes: [{ id: 1, name: 'Alpha', position: [0,0], station: true, stationStyleId: 'builtin:jr' }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站预览与变体顺序' }).click()
+  await panel.getByRole('switch', { name: '更多预览场景' }).click()
+  await expect(panel.locator('.station-scenes img')).toHaveCount(7)
+  const sources = panel.getByRole('switch', { name: '查看属性来源' })
+  await sources.click()
+  await expect(panel.locator('.station-scenes .binding').first()).toContainText('填充')
+  await toggleStationDeveloperMode(page)
+  await expect(sources).toHaveCount(0)
+  await expect(panel.locator('.station-scenes-diagnostics, .station-scenes .source')).toHaveCount(0)
+  await expect(panel.locator('.station-scenes img')).toHaveCount(7)
+  await toggleStationDeveloperMode(page)
+  await expect(sources).toBeVisible()
+  await expect(sources).not.toBeChecked()
+  await expect(panel.locator('.station-scenes .binding')).toHaveCount(0)
+  if (!await panel.getByRole('switch', { name: '先预览再应用' }).isVisible()) {
+    await panel.getByRole('button', { name: '样式', exact: true }).click()
+  }
+  await panel.getByRole('switch', { name: '先预览再应用' }).click()
+  for (const action of ['取消', '应用']) {
+    await panel.getByRole('combobox', { name: '车站样式' }).click()
+    await page.getByRole('option', { name: '菱形', exact: true }).click()
+    await expect.poll(() => panel.locator<HTMLImageElement>('.station-trial').evaluate(img => img.naturalWidth)).toBeGreaterThan(0)
+    await expect(undo(page)).toBeDisabled()
+    await panel.getByRole('button', { name: action, exact: true }).click()
+    await expect(panel.locator('.station-trial')).toHaveCount(0)
+  }
+  await expect(undo(page)).toBeEnabled()
+  await undo(page).click()
+  await expect(panel.locator('.style-section-card')).toBeVisible()
+})
+
+test('station scope inherits the default on canvas, in the inspector and SVG export', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Inherited station', {
+    settings: { defaultStationStyleId: 'builtin:jr' },
+    nodes: [{ id: 1, name: 'Alpha', station: true, position: [0,0], styleParams: { kind: 'transfer', gap: 22, ink: '#c71962' } }],
+  })
+  await expect.poll(() => layerHasColor(canvas(page).locator('#mapCanvas'), [199,25,98])).toBe(true)
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const inspector = page.locator('.inspector-panel')
+  await inspector.getByRole('button', { name: '车站样式参数', exact: true }).click()
+  await expect(inspector.getByRole('textbox', { name: '站外文字间距' })).toHaveValue('22')
+  await page.keyboard.press('Control+Shift+p')
+  const commands = page.getByPlaceholder('搜索编辑命令')
+  await commands.fill('导出 SVG')
+  await commands.press('Enter')
+  const download = page.waitForEvent('download')
+  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  const svg = await readFile((await (await download).path())!, 'utf8')
+  expect(svg.toLowerCase()).toContain('#c71962')
+})
+
+test('station scope warns about an unselected default station style package dependency', async ({ page }) => {
+  await start(page)
+  await button(page, '样式').click()
+  await page.locator('.style-panel').getByRole('button', { name: '导入样式包' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '导入样式包' })
+  await page.getByTestId('open-style-package').setInputFiles({
+    name: 'stations.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      schema:'railx.styles', version:2, meta:{packageName:'test.station',version:'1'}, name:'Station defaults', pathStyles:[],
+      stationStyles:[{ name:'Custom Station', layers:[{ shape:'ellipse',width:24,height:24,fill:'#ffffff' }] }],
+      defaults:{defaultStationStyle:'Custom Station'},
+    })),
+  })
+  await dialog.getByRole('combobox', { name: '导入范围' }).click()
+  await page.getByRole('option', { name: '设置为项目默认' }).click()
+  const row = dialog.getByRole('button', { name: /Custom Station/ })
+  await row.click()
+  await expect(dialog.getByText(/缺少默认车站样式/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '导入所选样式' })).toBeDisabled()
+  await row.click()
+  await expect(dialog.getByRole('button', { name: '导入所选样式' })).toBeEnabled()
+})
+
+test('station appearance edits a shared cluster across mixed marker coverage and cancels slider drafts', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Shared clusters', { nodes: [
+    { id: 1, position: [0, 0], name: 'One', station: true, clusterStyleId: 'builtin:jr' },
+    { id: 2, position: [120, 0], name: 'Two', station: true, clusterStyleId: 'builtin:jr', stationStyleId: 'builtin:adaptive-pill' },
+  ] })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'One', exact: true }).click()
+  await content.getByRole('button', { name: 'Two', exact: true }).click({ modifiers: ['Control'] })
+  const panel = page.locator('.inspector-panel')
+  await page.getByRole('button', { name: '车站样式参数' }).click()
+  const pad = panel.getByRole('textbox', { name: '站外文字间距' })
+  await expect(pad).toHaveValue('3')
+  const slider = panel.locator('.style-param-item').filter({ hasText: '站外文字间距' }).getByRole('slider')
+  await slider.dispatchEvent('pointerdown', { pointerId: 7, button: 0 })
+  await slider.fill('29')
+  await expect(pad).toHaveValue('29')
+  await page.keyboard.press('Escape')
+  await slider.dispatchEvent('pointerup', { pointerId: 7 })
+  await expect(pad).toHaveValue('3')
+  await expect(undo(page)).toBeDisabled()
+  await pad.fill('22')
+  await pad.blur()
+  const saved = await savedProject(page)
+  for (const node of saved.nodes!) {
+    expect(node.clusterAppearance).toMatchObject({ styleParams: { gap: 22 } })
+    expect(node.styleParams).toBeUndefined()
+  }
+})
+
+test('station appearance inherits a contextual line default and saves only the station override', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station defaults', {
+    stationStyles: [{ id: 9, name: 'Route marker', schema: 2, context: true,
+      params: [{ key: 'gap', label: '站外文字间距', type: 'number', default: 3, min: 0, max: 50 }],
+      layers: [{ id: 'base', shape: 'ellipse', width: '=10+gap+lines.count', height: 20, fill: '#335588' }],
+    }],
+    nodes: [{ id: 1, position: [0, 0], name: 'One', station: true }, { id: 2, position: [120, 0], name: 'Two', station: true }],
+    paths: [{ id: 3, name: 'Line A', nodeIds: [1, 2] }],
+  })
+  const panel = page.locator('.inspector-panel')
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: 'Line A', exact: true }).click()
+  await panel.getByRole('button', { name: '样式', exact: true, expanded: false }).click()
+  await panel.getByRole('combobox', { name: '线路默认车站样式' }).click()
+  await page.getByRole('option', { name: 'Route marker', exact: true }).click()
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'One', exact: true }).click()
+  await panel.getByRole('button', { name: '车站样式参数' }).click()
+  const field = panel.getByRole('textbox', { name: '站外文字间距' })
+  await expect(field).toHaveValue('3')
+  await field.fill('27')
+  await field.blur()
+  const saved = await savedProject(page)
+  expect(saved.paths![0].defaultStationStyleId).toBe(9)
+  expect(saved.nodes![0].stationStyleId).toBeUndefined()
+  expect(saved.nodes![0].styleParams).toEqual({ gap: 27 })
+  expect(saved.nodes![1].styleParams).toBeUndefined()
+  expect(saved.stationStyles).toHaveLength(1)
+  expect(saved.stationStyles?.[0]).toMatchObject({
+    context: true, params: [expect.objectContaining({ key: 'gap', default: 3 })],
+    layers: [expect.objectContaining({ width: '=10+gap+lines.count' })],
+  })
+})
+
+test('station appearance draws adaptive cluster layers and live parameter drafts on the canvas', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Adaptive cluster', {
+    settings: { defaultClusterStyleId: 'builtin:jr' },
+    nodes: [1,2].map(id => ({ id, name: 'Node ' + id, position: [id * 35, 0], station: true,
+      clusterAppearance: { styleParams: { ink: '#c71962' } } })),
+    interchanges: [{ id: 3, nodeIds: [1,2], connectionType: 4 }],
+  })
+  const layer = canvas(page).locator('#mapCanvas')
+  await expect.poll(() => layerHasColor(layer, [199,25,98])).toBe(true)
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Node 1', exact: true }).click()
+  await page.getByRole('button', { name: '车站样式参数' }).click()
+  const slider = page.locator('.style-param-item').filter({ hasText: '底板加长' }).getByRole('slider')
+  await slider.dispatchEvent('pointerdown', { pointerId: 7, button: 0 })
+  await slider.fill('29')
+  await expect.poll(() => layerHasColor(page.locator('.editor-overlay-canvas'), [199,25,98])).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect.poll(() => layerHasColor(layer, [199,25,98])).toBe(true)
+  await expect(undo(page)).toBeDisabled()
+})
+
+test('station appearance merges parameter defaults, retains manual variants and replaces both references', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station resources', {
+    stationStyles: [{ id: 8, name: 'Adaptive A', schema: 2, layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [{ key: 'size', label: 'Size', type: 'number', min: 1, max: 40, default: 10 }],
+      variants: [{ id: 'special', title: 'Special', when: 'isTerminal', layerPatches: { base: { fill: '#112233' } } }] }],
+    nodes: [{ id: 1, position: [0,0], name: 'One', station: true, stationStyleId: 8, clusterStyleId: 8,
+      styleParams: { size: 26 }, styleVariants: { special: true } }],
+  })
+  const content = page.locator('.content-panel')
+  const panel = page.locator('.inspector-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'One', exact: true }).click()
+  if (!await panel.getByRole('button', { name: '车站样式管理' }).isVisible()) {
+    await panel.getByRole('button', { name: '样式', exact: true }).click()
+  }
+  await panel.getByRole('button', { name: '车站样式管理' }).click()
+  await panel.getByRole('switch', { name: '将参数覆盖合并到共享样式' }).click()
+  await panel.getByRole('button', { name: '更新共享样式' }).click()
+  await expect(panel.getByText('已更新共享样式')).toBeVisible()
+  const merged = await savedProject(page)
+  expect(merged.stationStyles![0].params).toMatchObject([{ default: 26 }])
+  expect(merged.nodes![0].styleParams).toBeUndefined()
+  expect(merged.nodes![0].styleVariants).toMatchObject({ special: true })
+  await chooseContentCategory(page, '车站样式')
+  await content.getByRole('button', { name: 'Adaptive A', exact: true }).click()
+  await panel.getByRole('button', { name: '车站样式管理' }).click()
+  await panel.getByRole('combobox', { name: '替换为' }).click()
+  await page.getByRole('option', { name: '菱形', exact: true }).click()
+  await panel.getByRole('button', { name: '替换引用' }).click()
+  await expect(panel.getByText('已替换可编辑引用')).toBeVisible()
+  const saved = await savedProject(page)
+  expect(saved.nodes![0]).toMatchObject({ stationStyleId: 'builtin:diamond', clusterStyleId: 'builtin:diamond' })
+  await undo(page).click()
+  expect((await savedProject(page)).nodes![0]).toMatchObject({ stationStyleId: 8, clusterStyleId: 8 })
+})
+
+test('station appearance trial skips a locked primary and discloses incompatible parameters', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Trial selection', {
+    nodes: [{ id: 1, name: 'Editable', station: true, position: [-80,0], stationStyleId: 'builtin:jr', styleParams: { gap: 35 } },
+      { id: 2, name: 'Locked', station: true, locked: true, position: [80,0], stationStyleId: 'builtin:jr' }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Editable', exact: true }).click()
+  await content.getByRole('button', { name: 'Locked', exact: true }).click({ modifiers: ['Control'] })
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站样式（批量 2 站）' }).click()
+  await panel.getByRole('combobox', { name: '车站样式' }).click()
+  await page.getByRole('option', { name: '菱形', exact: true }).click()
+  await expect(panel.getByText('将修改 1 站 · 已锁定 1 站')).toBeVisible()
+  await expect(panel.getByText('Editable · 共 1 站')).toBeVisible()
+  await expect(panel.getByText('gap', { exact: true })).toHaveCount(0)
+  await expect(panel.locator('.station-trial-card')).toContainText('未沿用 1 项参数')
+  await toggleStationDeveloperMode(page)
+  await expect(panel.getByText('gap', { exact: true })).toBeVisible()
+  await expect(undo(page)).toBeDisabled()
+  await panel.getByRole('button', { name: '应用', exact: true }).click()
+  await expect(undo(page)).toBeEnabled()
+  expect((await savedProject(page)).nodes!.map(n => n.stationStyleId)).toEqual(['builtin:diamond','builtin:jr'])
+})
+
+test('station style regressions: cluster isolation, color validation, favorites persistence, and unused cleanup', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station style regressions', {
+    stationStyles: [
+      { id: 10, name: 'Unused Station Style', layers: [{ shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }] },
+      {
+        id: 11, name: 'Open Bound Style', schema: 2,
+        layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+        params: [
+          { key: 'pad', label: '内距', type: 'number', min: 5, default: 10 },
+          { key: 'bg', label: '底色', type: 'color', default: '#ffffff' },
+        ],
+      },
+    ],
+    nodes: [
+      { id: 1, name: 'Alpha', station: true, position: [0, 0], stationStyleId: 11, clusterStyleId: 'builtin:adaptive-pill', styleParams: { bg: '#FFFFFF' } },
+      { id: 2, name: 'Beta', station: true, position: [120, 0], stationStyleId: 11, styleParams: { bg: '#ffffff' } },
+    ],
+  })
+  const content = page.locator('.content-panel')
+  const panel = page.locator('.inspector-panel')
+
+  // Legacy shared keys outside the cluster definition must not be reset as visible parameters.
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  await panel.getByText('换乘组合', { exact: true }).click()
+  await expect(panel.getByText('沿用旧版共享配置，首次修改后独立保存')).toBeVisible()
+  await expect(panel.getByRole('button', { name: '重置可编辑参数' })).toHaveCount(0)
+
+  // 2. Unbounded max numeric error must not expose "Infinity", and invalid color must not commit.
+  await panel.getByText('站点符号', { exact: true }).click()
+  const padInput = panel.getByRole('textbox', { name: '内距' })
+  await padInput.fill('2')
+  await expect(panel.getByText('数值需 ≥ 5')).toBeVisible()
+  await expect(panel.getByText(/Infinity/)).toHaveCount(0)
+
+  const colorInput = panel.getByRole('textbox', { name: '底色', exact: true })
+  await colorInput.fill('#12')
+  await expect(panel.getByText('请输入 #RRGGBB 或 #RGB 颜色值')).toBeVisible()
+  await page.waitForTimeout(160)
+  await expect(undo(page)).toBeDisabled()
+
+  // 3. Case-insensitive color equality does not report false "混合" across Alpha (#FFFFFF) and Beta (#ffffff).
+  await content.getByRole('button', { name: 'Beta', exact: true }).click({ modifiers: ['Control'] })
+  await expect(panel.locator('.style-section-card').getByText('混合', { exact: true })).toHaveCount(0)
+
+  // 4. Visual picker search + favorite star persists across page reload.
+  await panel.getByRole('combobox', { name: '车站样式' }).click()
+  await page.getByRole('textbox', { name: '搜索车站样式' }).fill('菱形')
+  await page.getByRole('button', { name: '菱形 · 收藏样式' }).click()
+  await page.keyboard.press('Escape')
+  const storedFavorites = await page.evaluate(() => JSON.parse(localStorage.getItem('railx.stationStyleFavorites.v1') || '[]'))
+  expect(storedFavorites).toContain('builtin:diamond')
+
+  // 5. Unused station style cleanup in ContentPanel deletes unused style in one undoable step.
+  await chooseContentCategory(page, '车站样式')
+  await content.getByRole('button', { name: '清理未使用' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '清理', exact: true }).click()
+  await expect(content.getByRole('button', { name: 'Unused Station Style' })).toHaveCount(0)
+  await expect(content.getByRole('button', { name: 'Open Bound Style' })).toBeVisible()
+})
+
+test('station reset maps aliases, protects hidden overrides and confirms full removal', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Scoped reset', {
+    stationStyles: [10, 11].map(id => ({
+      id, name: 'Style ' + id, schema: 2,
+      layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [
+        { key: 'size' + id, semanticId: 'station.size', label: 'Size', type: 'number', default: 10 },
+        { key: 'private', label: 'Private', type: 'number', default: 2 },
+      ],
+      variants: [{ id: 'custom', when: 'isTerminal' }],
+    })),
+    nodes: [1, 2, 3].map(id => ({
+      id, name: 'Stop ' + id, station: true, position: [id * 140, 0], locked: id === 3,
+      stationStyleId: id === 2 ? 11 : 10,
+      styleParams: { [id === 2 ? 'size11' : 'size10']: 22, private: 7 }, styleVariants: { custom: true },
+    })),
+  })
+  const content = page.locator('.content-panel')
+  const panel = page.locator('.inspector-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  for (const id of [1, 2, 3]) await content.getByRole('button', { name: 'Stop ' + id, exact: true }).click({ modifiers: id === 1 ? [] : ['Control'] })
+  await panel.getByRole('button', { name: '重置公共参数' }).click()
+  const data = await savedProject(page)
+  expect(data.nodes?.map(n => n.styleParams)).toEqual([{ private: 7 }, { private: 7 }, { size10: 22, private: 7 }])
+  expect(data.nodes?.every(n => (n.styleVariants as Record<string, boolean>)?.custom)).toBe(true)
+  await panel.getByRole('button', { name: '清除全部实例配置' }).click()
+  await expect(panel.getByText('可编辑参数 0 项 · 其他参数 2 项 · 变体 2 项')).toBeVisible()
+  await panel.getByRole('button', { name: '取消', exact: true }).click()
+  expect((await savedProject(page)).nodes).toEqual(data.nodes)
+  await panel.getByRole('button', { name: '清除全部实例配置' }).click()
+  await panel.getByRole('button', { name: '确认清除' }).click()
+  const cleared = await savedProject(page)
+  expect(cleared.nodes?.slice(0, 2).every(n => !n.styleParams && !n.styleVariants)).toBe(true)
+  expect(cleared.nodes?.[2]).toEqual(data.nodes?.[2])
+  await undo(page).click()
+  expect((await savedProject(page)).nodes).toEqual(data.nodes)
+})
+
+test('station controls honor metadata, preserve future fields and remember the selected scope', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Conditional parameters', {
+    stationStyles: [{ id: 10, name: 'Custom', schema: 2,
+      layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [
+        { key: 'size', label: 'Size', type: 'number', default: 10 },
+        { key: 'expert', label: 'Expert', type: 'number', group: 'Fine tuning', advanced: true, default: 0 },
+        { key: 'large', label: 'Large', type: 'number', visibleWhen: 'size > 12', default: 4 },
+        { key: 'fixed', label: 'Fixed', type: 'number', enabledWhen: false, default: 4 },
+        { key: 'future', label: 'Future', type: 'vector', default: [2, 3] },
+      ] }],
+    nodes: [1, 2].map(id => ({ id, name: 'Stop ' + id, station: true, position: [id * 140, 0],
+      stationStyleId: 10, clusterStyleId: 'builtin:jr', styleParams: { future: [4, 5], expert: 8 } })),
+  })
+  const content = page.locator('.content-panel')
+  const panel = page.locator('.inspector-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Stop 1', exact: true }).click()
+  const field = (name: string) => panel.getByRole('textbox', { name, exact: true })
+  await expect(panel.locator('.style-param-group').filter({ hasText: 'Size' }).locator('.style-section-title')).toHaveText('尺寸')
+  await expect(field('Future')).toHaveCount(0)
+  await expect(panel.getByText(/暂不支持此参数/)).toBeVisible()
+  await expect(field('Fixed')).toBeDisabled()
+  await expect(field('Large')).toHaveCount(0)
+  await expect(field('Expert')).toHaveCount(0)
+  await field('Size').fill('16')
+  await expect(field('Large')).toBeVisible()
+  await panel.getByRole('button', { name: '重置可编辑参数' }).click()
+  await expect(field('Large')).toHaveCount(0)
+  await panel.getByRole('switch', { name: '高级参数' }).click()
+  await expect(field('Expert')).toHaveValue('8')
+  await expect(panel.getByText('Fine tuning')).toBeVisible()
+  await panel.getByText('换乘组合', { exact: true }).click()
+  await content.getByRole('button', { name: 'Stop 2', exact: true }).click({ modifiers: ['Control'] })
+  await expect(field('站外文字间距')).toBeVisible()
+  expect((await savedProject(page)).nodes?.[0].styleParams).toEqual({ future: [4, 5], expert: 8 })
+})
+
+test('station style default migration warns before dropping inherited overrides', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Default migration', {
+    nodes: [{ id: 1, position: [0, 0], name: 'One', station: true, styleParams: { gap: 20 } },
+      { id: 2, position: [120, 0], name: 'Two', station: true }],
+    paths: [{ id: 3, name: 'Line A', nodeIds: [1, 2], defaultStationStyleId: 'builtin:jr' }],
+  })
+  const panel = page.locator('.inspector-panel')
+  await page.locator('.content-panel').getByRole('button', { name: 'Line A', exact: true }).click()
+  await panel.getByRole('button', { name: '样式', exact: true, expanded: false }).click()
+  await panel.getByRole('combobox', { name: '线路默认车站样式' }).click()
+  await page.getByRole('option', { name: '菱形', exact: true }).click()
+  await expect(panel.getByText('未沿用 1 项参数和 0 项变体')).toBeVisible()
+  await expect(undo(page)).toBeDisabled()
+  await panel.getByRole('button', { name: '应用', exact: true }).click()
+  await expect(undo(page)).toBeEnabled()
+  const saved = await savedProject(page)
+  expect(saved.paths?.[0].defaultStationStyleId).toBe('builtin:diamond')
+  expect(saved.nodes?.[0].styleParams).toBeUndefined()
+  await undo(page).click()
+  expect((await savedProject(page)).nodes?.[0].styleParams).toEqual({ gap: 20 })
+})
+
+test('station controls fit 320px touch screens and cancel without clearing overrides', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 740 }, isMobile: true, hasTouch: true, locale: 'zh-CN' })
+  const page = await context.newPage()
+  try {
+    await start(page)
+    await openCanvasFixture(page, 'Phone station', {
+      nodes: [{ id: 1, name: 'Station', station: true, position: [0, 0],
+        stationStyleId: 'builtin:jr', styleParams: { kind: 'transfer', gap: 22 } }],
+    })
+    const center = await position(page, .5, .5)
+    await page.touchscreen.tap(center.x, center.y)
+    await button(page, '属性').first().tap()
+    const card = page.locator('.style-section-card')
+    await expect(card).toBeVisible()
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await card.getByRole('button', { name: '清除全部实例配置' }).tap()
+    await card.getByRole('button', { name: '取消', exact: true }).tap()
+    await expect(card.getByRole('textbox', { name: '站外文字间距' })).toHaveValue('22')
+  } finally { await context.close() }
+})
+
+test('station picker searches beyond the first page and previews inherited changes consistently', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Paged styles', {
+    settings: { defaultStationStyleId: 'builtin:jr' },
+    stationStyles: Array.from({ length: 1000 }, (_, i) => ({ id: i + 10, name: 'Symbol ' + (100 + i),
+      layers: [{ shape: 'ellipse', width: 20, height: 20, fill: '#123456' }] })),
+    nodes: [{ id: 1, name: 'Alpha', position: [0, 0], station: true }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  const picker = panel.getByRole('combobox', { name: '车站样式', exact: true })
+  if (!await picker.isVisible()) await panel.getByRole('button', { name: '样式', exact: true }).click()
+  await panel.getByRole('switch', { name: '先预览再应用' }).click()
+  const thumb = picker.locator('.style-select-thumb')
+  const before = await thumb.innerHTML()
+  await picker.click()
+  await expect(page.getByRole('option', { name: /^Symbol/ })).toHaveCount(20)
+  await page.getByPlaceholder('搜索车站样式').fill('Symbol 1099')
+  const option = page.getByRole('option', { name: 'Symbol 1099' })
+  const expected = await option.locator('.station-style-option-thumb').innerHTML()
+  await option.click()
+  await expect(picker).toContainText('Symbol 1099')
+  expect(await thumb.innerHTML()).toBe(expected)
+  expect(expected).not.toBe(before)
+  await panel.locator('.station-trial-card').getByRole('button', { name: '取消' }).click()
+  expect(await thumb.innerHTML()).toBe(before)
+  await expect(undo(page)).toBeDisabled()
+})
+
+test('station trial bounds samples but applies the whole reviewed line in one undo', async ({ page }) => {
+  await start(page)
+  const nodes = Array.from({ length: 30 }, (_, index) => ({
+    id: index + 1, name: 'Stop ' + index, position: [index * 50, 0], station: true,
+    stationStyleId: 'builtin:adaptive-pill',
+    styleHistory: { [JSON.stringify('builtin:jr')]: { styleParams: { gap: index === 26 ? 24 : 10 } } },
+  }))
+  await openCanvasFixture(page, 'Sampled stations', {
+    nodes, paths: [{ id: 31, name: 'Sample line', nodeIds: nodes.map(n => n.id) }],
+  })
+  await page.locator('.content-panel').getByRole('button', { name: 'Sample line', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '样式', exact: true, expanded: false }).click()
+  await panel.getByRole('combobox', { name: '沿线站点样式' }).click()
+  await page.getByRole('option', { name: 'JR 东日本', exact: true }).click()
+  await expect(panel.getByText('抽样预览 8 / 30 站')).toBeVisible()
+  await expect(panel.locator('.station-trial-caption').filter({ hasText: 'Stop 26' })).toBeVisible()
+  expect(await panel.locator('.station-trial').count()).toBeLessThanOrEqual(8)
+  await expect(undo(page)).toBeDisabled()
+  await panel.getByRole('button', { name: '应用到沿途车站' }).click()
+  await expect(panel.getByRole('status')).toContainText('已更新 30 个车站')
+  expect((await savedProject(page)).nodes!.every(n => n.stationStyleId === 'builtin:jr')).toBe(true)
+  await undo(page).click()
+  await expect(undo(page)).toBeDisabled()
+})
+
+async function toggleStationDeveloperMode(page: Page) {
+  await button(page, '关于 Railability').press('Enter', { delay: 45 })
+  const about = page.getByRole('dialog', { name: '关于', exact: true })
+  await about.getByRole('switch', { name: '开发者模式' }).press('Space')
+  await page.keyboard.press('Escape')
+  await expect(about).toBeHidden()
+}
+
+test('station developer mode hides technical settings and retains advanced design inputs and JSON drafts', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Station visibility', {
+    stationStyles: [{ id: 8, name: 'Local style', schema: 2,
+      layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [
+        { key: 'customSize', semanticId: 'station.size', label: 'Size', type: 'number', default: 10 },
+        { key: 'expertWidth', type: 'number', default: 1, advanced: true },
+      ],
+      variants: [{ id: 'internalVariant', priority: 7, when: 'isTerminal' }],
+    }],
+    nodes: [{ id: 1, position: [0,0], name: 'One', station: true, stationStyleId: 8 }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'One', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  const card = panel.locator('.style-section-card')
+  const advanced = card.getByRole('switch', { name: '高级参数' })
+  await expect(card.locator('.style-variant-item')).toHaveCount(0)
+  await advanced.click()
+  await expect(card.getByRole('textbox', { name: '参数 2' })).toBeVisible()
+  await expect(card.locator('.style-variant-item')).toContainText('变体 1')
+  await expect(card).not.toContainText(/customSize|expertWidth|internalVariant|station\.size/)
+  const size = card.getByRole('textbox', { name: 'Size', exact: true })
+  await size.fill('-')
+  await toggleStationDeveloperMode(page)
+  await expect(size).toHaveValue('-')
+  await expect(card).toContainText('station.size')
+  await expect(card).toContainText('internalVariant')
+  await expect(card).toContainText('优先级 7')
+  await toggleStationDeveloperMode(page)
+  await expect(size).toHaveValue('-')
+  await expect(card).not.toContainText(/customSize|expertWidth|internalVariant|station\.size/)
+  await toggleStationDeveloperMode(page)
+  await panel.getByRole('button', { name: 'JSON', exact: true }).click()
+  const raw = panel.getByRole('textbox', { name: 'JSON' })
+  await raw.fill('{"unfinished":')
+  await toggleStationDeveloperMode(page)
+  await expect(raw).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'JSON' })).toHaveCount(0)
+  await toggleStationDeveloperMode(page)
+  await expect(raw).toHaveValue('{"unfinished":')
+  await expect(undo(page)).toBeDisabled()
+})
+
+test('station typography binds a custom choice to both labels and resets individual overrides', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Style typography', {
+    stationStyles: [{ id: 9, name: 'Dynamic', schema: 2,
+      layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [{ key: 'mode', label: 'Layout', type: 'choice', default: 'small',
+        options: [{ value: 'small', label: 'Compact' }, { value: 'large', label: 'Wide' }] }],
+      label: { bound: true, main: { font: 'serif', size: "=mode == 'large' ? 36 : 20", offset: [0, -30] },
+        secondary: { font: "=mode == 'large' ? 'monospace' : 'serif'", size: 14, color: '#ae1524', offset: [4, 20] } },
+      variants: [{ id: 'wide', title: 'Wide labels', when: "mode == 'large'", label: { secondary: { size: 18 } } }],
+    }],
+    nodes: [{ id: 1, name: 'Alpha', secondaryName: 'Bravo', position: [0,0], station: true, stationStyleId: 9 }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).press('Enter')
+  const panel = page.locator('.inspector-panel')
+  const group = (label: string) => panel.locator('.panel-section').filter({ has: page.getByRole('button', { name: label, exact: true }) })
+  const main = group('主站名排版')
+  const secondary = group('副站名排版')
+  const input = (scope: Locator, name: string) => scope.getByRole('textbox', { name, exact: true })
+  for (const label of ['主站名排版', '副站名排版']) {
+    const head = panel.getByRole('button', { name: label, exact: true })
+    if (await head.getAttribute('aria-expanded') !== 'true') await head.press('Enter')
+  }
+  await expect(input(main, '字号')).toHaveValue('20')
+  await expect(input(secondary, '字号')).toHaveValue('14')
+  await secondary.getByRole('switch', { name: '高级排版' }).click()
+  await expect(input(secondary, '水平偏移')).toHaveValue('4')
+  await input(secondary, '水平偏移').fill('9')
+  await input(secondary, '水平偏移').press('Enter')
+  await expect(input(secondary, '垂直偏移')).toHaveValue('20')
+  await secondary.getByRole('button', { name: '水平偏移 · 恢复继承' }).click()
+  await expect(input(secondary, '水平偏移')).toHaveValue('4')
+  await panel.getByRole('button', { name: '车站样式参数', exact: true }).click()
+  // The live canvas now shows the selected station instead of a separate preview grid.
+  const painted = await page.evaluateHandle(() => {
+    const labels = new Set<string>()
+    const paint = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      if (this.font.includes('monospace')) labels.add(args[0])
+      return paint.apply(this, args)
+    }
+    return labels
+  })
+  await panel.getByRole('combobox', { name: 'Layout', exact: true }).click()
+  await page.getByRole('option', { name: 'Wide', exact: true }).click()
+  await expect(input(main, '字号')).toHaveValue('36')
+  await expect(input(secondary, '字体')).toHaveValue('monospace')
+  await expect(input(secondary, '字号')).toHaveValue('18')
+  await expect.poll(() => painted.evaluate(labels => labels.has('Bravo'))).toBe(true)
+  await painted.dispose()
+  await input(secondary, '字号').fill('22')
+  await input(secondary, '字号').press('Enter')
+  const reset = secondary.getByRole('button', { name: '字号 · 恢复继承' })
+  await expect(reset).toBeVisible()
+  const saved = await savedProject(page)
+  expect(saved.nodes![0].stationLabelOverrides).toEqual({ 'secondary/size': 22 })
+  expect(saved.nodes![0].labelLayout).toBeUndefined()
+  await panel.getByRole('combobox', { name: 'Layout', exact: true }).click()
+  await page.getByRole('option', { name: 'Compact', exact: true }).click()
+  await expect(input(main, '字号')).toHaveValue('20')
+  await expect(input(secondary, '字号')).toHaveValue('22')
+  await reset.click()
+  await expect(input(secondary, '字号')).toHaveValue('14')
+  await undo(page).click()
+  await expect(input(secondary, '字号')).toHaveValue('22')
+  await redo(page).click()
+  await expect(input(secondary, '字号')).toHaveValue('14')
+  // Resetting a local override must preserve the shared expressions in the saved project.
+  const restored = await savedProject(page)
+  expect(restored.nodes![0].stationLabelOverrides).toBeUndefined()
+  expect(restored.stationStyles?.find(style => style.name === 'Dynamic')?.label).toMatchObject({
+    main: { size: "=mode == 'large' ? 36 : 20" },
+    secondary: { size: 14, font: "=mode == 'large' ? 'monospace' : 'serif'", offset: [4, 20] },
+  })
+  await page.keyboard.press('Control+Shift+p')
+  const commands = page.getByPlaceholder('搜索编辑命令')
+  await commands.fill('导出 SVG')
+  await commands.press('Enter')
+  const download = page.waitForEvent('download')
+  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  expect((await readFile((await (await download).path())!, 'utf8')).toLowerCase()).toContain('#ae1524')
+})
+
+test('station typography respects partial bindings, parameter edits and original independent layouts', async ({ page }) => {
+  await start(page)
+  const labelLayout = { main: { font: 'serif', size: 31, offset: [2, -10] },
+    secondary: { font: 'monospace', size: 11, offset: [0, 10] } }
+  await openCanvasFixture(page, 'Partial typography', {
+    stationStyles: [{ id: 9, name: 'Partial', schema: 2,
+      layers: [{ shape: 'ellipse', width: 24, height: 24, fill: '#ffffff' }],
+      params: [{ key: 'dy', label: 'Displacement', type: 'number', default: 20, min: -80, max: 80 },
+        { key: 'upright', label: 'Upright', type: 'bool', default: false }],
+      label: { secondary: { offset: [6, '=dy'], vertical: '=upright' } },
+    }],
+    nodes: [{ id: 1, name: 'Text A', secondaryName: 'Text B', position: [0, 0], station: true, stationStyleId: 9, labelLayout }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Text A', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  const heading = panel.getByRole('button', { name: '副站名排版', exact: true })
+  if (await heading.getAttribute('aria-expanded') !== 'true') await heading.click()
+  const part = panel.locator('.panel-section').filter({ has: page.getByRole('button', { name: '副站名排版', exact: true }) })
+  await part.getByRole('switch', { name: '高级排版' }).click()
+  const y = part.getByRole('textbox', { name: '垂直偏移', exact: true })
+  await expect(y).toHaveValue('20')
+  await expect(part.getByRole('textbox', { name: '字体', exact: true })).toHaveValue('monospace')
+  await panel.getByRole('button', { name: '车站样式参数', exact: true }).click()
+  await panel.getByRole('textbox', { name: 'Displacement', exact: true }).fill('32')
+  await expect(y).toHaveValue('32')
+  await panel.getByRole('switch', { name: 'Upright', exact: true }).click()
+  await expect(part.getByRole('switch', { name: '逐字直立竖排' })).toBeChecked()
+  await expect(undo(page)).toBeEnabled()
+  const project = await savedProject(page)
+  expect(project.nodes![0].labelLayout).toMatchObject(labelLayout)
+  expect(project.nodes![0].styleParams).toEqual({ dy: 32, upright: true })
+  expect(project.nodes![0].stationLabelOverrides).toBeUndefined()
+})
+
+test('station parameter edits batch shared aliases by style across the SDK boundary', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Shared aliases', {
+    stationStyles: [10, 11].map(id => ({
+      id, name: 'Style ' + id, schema: 2,
+      layers: [{ id: 'base', shape: 'ellipse', width: 20, height: 20, fill: '#ffffff' }],
+      params: [{ key: 'size' + id, semanticId: 'station.size', label: 'Size', type: 'number', default: 10 }],
+    })),
+    nodes: [1, 2, 3, 4].map(id => ({
+      id, name: 'Stop ' + id, station: true, position: [id * 100, 0],
+      stationStyleId: 10 + id % 2, styleParams: { ['size' + (10 + id % 2)]: 22 },
+    })),
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  for (const id of [1, 2, 3, 4]) {
+    await content.getByRole('button', { name: 'Stop ' + id, exact: true }).click({ modifiers: id === 1 ? [] : ['Control'] })
+  }
+  await page.locator('.inspector-panel').getByRole('button', { name: '公共参数', exact: true }).click()
+  // Count only serialized SDK requests during the edit. Restore the encoder before saving.
+  await page.evaluate(() => {
+    const original = JSON.stringify
+    const groups: number[][] = []
+    Object.assign(window, { finishStationCount: () => { JSON.stringify = original; return groups } })
+    JSON.stringify = new Proxy(original, {
+      apply(target, receiver, args) {
+        if (args[0]?.op === 'stationStyleCommands') groups.push(args[0].ids)
+        return Reflect.apply(target, receiver, args)
+      },
+    })
+  })
+  await page.locator('.inspector-panel').getByRole('button', { name: '重置公共参数' }).click()
+  const groups = await page.evaluate(() => (window as any).finishStationCount() as number[][])
+  expect(groups.map(ids => ids.sort().join(',')).sort()).toEqual(['1,3', '2,4'])
+  expect((await savedProject(page)).nodes?.every(n => !n.styleParams)).toBe(true)
+  await undo(page).click()
+  expect((await savedProject(page)).nodes?.every(n => n.styleParams)).toBe(true)
+})
+
+test('station property sources stay hidden by default and follow developer mode across tabs', async ({ page, context }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Ordinary station preview', {
+    nodes: [{ id: 1, name: 'Alpha', position: [0, 0], station: true, stationStyleId: 'builtin:jr' }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Alpha', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站预览', exact: true }).click()
+  await expect(panel.locator('.station-scenes img')).toHaveCount(4)
+  const sources = panel.getByRole('switch', { name: '查看属性来源' })
+  await expect(sources).toHaveCount(0)
+  await toggleStationDeveloperMode(page)
+  await sources.click()
+  await expect(panel.locator('.binding').first()).toBeVisible()
+  const other = await context.newPage()
+  await start(other)
+  await toggleStationDeveloperMode(other)
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('railx.developerMode'))).toBe('0')
+  await expect(sources).toHaveCount(0)
+  await expect(panel.locator('.station-scenes-diagnostics')).toHaveCount(0)
+  await expect(panel.locator('.station-scenes img')).toHaveCount(4)
+})
+
+test('JR East offers one station recipe and switches orientation without changing the reference', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'JR East', {
+    nodes: [{ id: 1, position: [0, 0], name: '静林', secondaryName: 'Quiet Grove', station: true,
+      stationStyleId: 'builtin:jr', styleParams: { kind: 'transfer', direction: 'h' } }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: '静林', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站样式参数' }).click()
+  for (const [label, value] of [['站点类型', '主要枢纽'], ['主站名方向', '竖排']]) {
+    await panel.getByRole('combobox', { name: label, exact: true }).click()
+    await page.getByRole('option', { name: value, exact: true }).click()
+  }
+  await expect(panel.getByText('竖排字距（%）', { exact: true }).first()).toBeVisible()
+  const saved = await savedProject(page)
+  expect(saved.nodes![0]).toMatchObject({ stationStyleId: 'builtin:jr', styleParams: { kind: 'hub', direction: 'v' } })
+  const subSide = panel.getByRole('combobox', { name: '副站名位置', exact: true })
+  await expect(subSide).toHaveCount(0)
+  await panel.getByRole('combobox', { name: '站点类型', exact: true }).click()
+  await page.getByRole('option', { name: '普通站', exact: true }).click()
+  for (const [label, value] of [['右侧', 'right'], ['左侧', 'left']]) {
+    await subSide.click()
+    await page.getByRole('option', { name: label, exact: true }).click()
+    expect((await savedProject(page)).nodes![0]).toMatchObject({
+      stationStyleId: 'builtin:jr', styleParams: { kind: 'local', direction: 'v', subSide: value },
+    })
+  }
+  await page.locator('[data-guide="styles"]').click()
+  await page.locator('.style-panel').getByRole('button', { name: '导入样式包' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '导入样式包' })
+  await dialog.getByRole('combobox', { name: '内置样式包' }).click()
+  await expect(page.getByRole('option', { name: 'JR 东日本', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: /东京地铁|Tokyo Metro/ })).toHaveCount(0)
+  await page.getByRole('option', { name: 'JR 东日本', exact: true }).click()
+  await expect(dialog).toContainText('普通站上下竖排时，副站名旋转 270°')
+  await expect(dialog).toContainText('线路样式 5 · 车站样式 1')
+  await expect(dialog.getByRole('button', { name: /东海道新干线/, pressed: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '车站样式', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: /JR 东日本/, pressed: true })).toBeVisible()
+})
+
+test('inspector removes preview/save-as/clear-all, shows label offset sliders by default, and manages styles by package', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, '属性与样式包优化', {
+    pathStyles: [{
+      id: 30, name: '都市快线', stylePackage: { id: 'pkg-city', name: '都市交通包' },
+      layers: [{ colorMode: 'line', width: 1.2, cap: 'round' }],
+    }],
+    stationStyles: [{
+      id: 31, schema: 2, name: '都市站标', stylePackage: { id: 'pkg-city', name: '都市交通包' },
+      params: [{ key: 'size', type: 'number', default: 16 }],
+      layers: [{ id: 'base', shape: 'ellipse', width: '=size', height: '=size', fill: '#ffffff' }],
+    }],
+    nodes: [{
+      id: 1, station: true, name: '中心站', secondaryName: 'Central', position: [0, 0],
+      stationStyleId: 31, styleParams: { size: 22 },
+      labelLayout: { main: { offset: [12, -8] }, secondary: { offset: [4, 10] } },
+    }],
+    paths: [{ id: 10, kind: 'rail', name: '快线', nodeIds: [1], styleId: 30 }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: '中心站', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+
+  // 1. Removed features are absent; all station property accordions start collapsed; node actions are on top
+  await expect(panel.getByRole('button', { name: '转为控制点', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: '转向', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: '创建副本', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: '隐藏', exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
+  await expect(panel.locator('.vl-accordion-head').filter({ hasText: /^显示$/ })).toHaveCount(0)
+  await expect(panel.getByRole('switch', { name: '先预览再应用' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '清除全部实例配置' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: /车站预览/ })).toHaveCount(0)
+  await expect(panel.getByText(/样式来源/)).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '叠放层级', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '关联对象', exact: true })).toHaveCount(0)
+  await expect(panel.locator('.vl-accordion-head').filter({ hasText: /^锁定$/ })).toHaveCount(0)
+  await expect(panel.locator('.vl-accordion-head[aria-expanded="true"]')).toHaveCount(0)
+  const adaptiveToggle = panel.getByRole('button', { name: '车站样式参数' })
+  await expect(adaptiveToggle).toHaveAttribute('aria-expanded', 'false')
+  await adaptiveToggle.click()
+  await expect(adaptiveToggle).toHaveAttribute('aria-expanded', 'true')
+  await panel.getByRole('button', { name: '样式', exact: true }).click()
+  await panel.getByRole('button', { name: '车站样式管理' }).click()
+  await expect(panel.getByRole('button', { name: '另存为样式' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: '复制原样式' })).toHaveCount(0)
+
+  // 2. Main & secondary label horizontal/vertical offsets are visible by default with sliders and live preview
+  await panel.getByRole('button', { name: '主站名排版' }).click()
+  const offsetXInput = panel.getByRole('textbox', { name: '水平偏移' }).first()
+  const offsetXSlider = panel.getByRole('slider', { name: '水平偏移 · 滑杆' }).first()
+  await expect(offsetXInput).toBeVisible()
+  await expect(panel.getByRole('textbox', { name: '垂直偏移' }).first()).toBeVisible()
+  await expect(offsetXSlider).toBeVisible()
+  await expect(panel.getByRole('slider', { name: '垂直偏移 · 滑杆' }).first()).toBeVisible()
+  await offsetXSlider.evaluate((el: HTMLInputElement) => {
+    el.value = '48'
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await expect(offsetXInput).toHaveValue('48')
+  await expect(undo(page)).toBeDisabled()
+  await offsetXSlider.evaluate((el: HTMLInputElement) => {
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await expect(undo(page)).toBeEnabled()
+  expect(((await savedProject(page)).nodes![0] as Record<string, any>).labelLayout.main.offset[0]).toBe(48)
+
+  // 3. Style manager opens as 样式管理 organized by style packages including 自带
+  await page.locator('[data-guide="styles"]').click()
+  const manager = page.getByRole('dialog', { name: '样式管理' })
+  await expect(manager).toBeVisible()
+  await expect(manager.getByRole('option', { name: /自带/ })).toBeVisible()
+  await expect(manager.getByRole('option', { name: /都市交通包/ })).toBeVisible()
+  await manager.getByRole('option', { name: /都市交通包/ }).click()
+  await expect(manager.getByRole('option', { name: /都市快线/ })).toBeVisible()
+  await expect(manager.getByRole('option', { name: /都市站标/ })).toBeVisible()
+  await manager.getByRole('option', { name: /自带/ }).click()
+  await expect(manager.getByRole('listbox', { name: '线路样式' })).toBeVisible()
+  const builtinStations = manager.getByRole('listbox', { name: '车站样式' })
+  await expect(builtinStations).toBeVisible()
+  for (const removed of ['自适应站牌', '方向箭头站点', '换乘胶囊', '编号圆标', '圆形站点', 'JR 东日本']) {
+    await expect(builtinStations.getByRole('option', { name: removed, exact: true })).toHaveCount(0)
+  }
+})
+
+test('RAILS translates station controls live without changing project data', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, '语言测试', {
+    nodes: [{ id: 1, position: [0, 0], station: true, name: '静林', secondaryName: 'Quiet Grove',
+      stationStyleId: 'builtin:jr', styleParams: { kind: 'local', direction: 'v', subSide: 'right' } }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: '静林', exact: true }).click()
+  const panel = page.locator('.inspector-panel')
+  await panel.getByRole('button', { name: '车站样式参数' }).click()
+  await expect(panel.getByRole('combobox', { name: '副站名位置' })).toBeVisible()
+  await button(page, '关于 Railability').click()
+  await page.getByRole('dialog', { name: '关于', exact: true }).getByRole('combobox', { name: '语言' }).click()
+  await page.getByRole('option', { name: 'English', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await page.keyboard.press('Escape')
+  const side = panel.getByRole('combobox', { name: 'Secondary name position' })
+  await expect(side).toBeVisible()
+  await side.click()
+  await expect(page.getByRole('option', { name: 'Right', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  expect((await savedProject(page)).nodes![0]).toMatchObject({
+    name: '静林', secondaryName: 'Quiet Grove', styleParams: { kind: 'local', direction: 'v', subSide: 'right' },
+  })
+})
+
+test('RAILS translates package preview and exports optional translations', async ({ page }) => {
+  await start(page)
+  await button(page, '样式').click()
+  const panel = page.locator('.style-panel')
+  await panel.getByRole('button', { name: '导入样式包' }).first().click()
+  const payload = {
+    schema: 'railx.styles', version: 2, name: 'City', meta: { packageName: 'test.city', version: '1', description: 'Fallback' },
+    i18n: { 'zh-CN': { name: '城市包', description: ' ' }, en: { name: 'City pack' } },
+    pathStyles: [{ name: 'Blue', i18n: { 'zh-CN': { name: '蓝线' }, ja: { name: '青線' } }, layers: [{ width: 4 }] }],
+    stationStyles: [],
+  }
+  const input = page.getByTestId('open-style-package')
+  await input.setInputFiles({ name: 'city.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)) })
+  const dialog = page.getByRole('dialog', { name: '导入样式包' })
+  await expect(dialog.getByText('城市包', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Fallback', { exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /蓝线/ })).toBeVisible()
+  await dialog.getByRole('button', { name: '导入所选样式' }).click()
+  await expect(dialog).toBeHidden()
+  await panel.getByRole('option', { name: /城市包/ }).click()
+  await expect(panel.getByText('Fallback', { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: '导出样式包' }).first().click()
+  const out = page.getByRole('dialog', { name: '导出样式包' })
+  await out.getByRole('textbox', { name: '样式包名称' }).fill('City')
+  await out.getByRole('textbox', { name: '包名', exact: true }).fill('test.city.copy')
+  await out.getByRole('textbox', { name: '说明', exact: true }).fill('Base description')
+  await out.getByRole('combobox', { name: '样式包翻译' }).click()
+  await page.getByRole('option', { name: '简体中文', exact: true }).click()
+  await out.getByRole('textbox', { name: '名称译文' }).fill('城市副本')
+  await out.getByRole('textbox', { name: '说明译文' }).fill('中文说明')
+  await out.getByRole('textbox', { name: '搜索样式' }).fill('蓝线')
+  await out.getByRole('button', { name: /蓝线/, pressed: false }).click()
+  const download = page.waitForEvent('download')
+  await out.getByRole('button', { name: '下载 RAILS' }).click()
+  const path = (await (await download).path())!
+  const data = JSON.parse(await readFile(path, 'utf8'))
+  expect(data).toMatchObject({ name: 'City', meta: { description: 'Base description' },
+    i18n: { 'zh-CN': { name: '城市副本', description: '中文说明' } }, pathStyles: payload.pathStyles })
+  await panel.getByRole('button', { name: '导入样式包' }).first().click()
+  await input.setInputFiles(path)
+  await expect(dialog.getByText('中文说明')).toBeVisible()
+  await expect(dialog.getByText('城市副本')).toBeVisible()
+  await dialog.getByRole('button', { name: '导入所选样式' }).click()
+  await panel.getByRole('option', { name: /城市副本/ }).click()
+  await expect(panel.getByText('中文说明', { exact: true })).toBeVisible()
+})
+
+test('structured station context draws filtered routes and a custom enclosing circle', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Context geometry', {
+    settings: { automaticStationClusters: false, defaultClusterStyleId: 9 },
+    stationStyles: [{
+      id: 9, schema: 2, name: 'Disk', context: true,
+      collections: [{ name: 'routes', from: 'lines', where: "item.name == 'Blue'", value: 'item.width' }],
+      clusterOrigin: ['=cluster.circle.x', '=cluster.circle.y'],
+      layers: [
+        { id: 'mark', shape: 'ellipse', repeat: { over: 'routes' }, width: 12, height: 12,
+          fill: "=routes.sum > 0 && item.hasOutgoing ? '#21b576' : '#ffffff'", strokeWidth: 0 },
+        { id: 'ring', shape: 'ellipse', width: '=2*cluster.radius+30', height: '=2*cluster.radius+30',
+          fill: "=cluster.radius == 30 ? '#c71962' : '#ffffff'", strokeWidth: 0 },
+      ],
+    }],
+    nodes: [0, 60, 180].map((x, i) => ({ id: i + 1, position: [x, 0], station: true })),
+    paths: [{ id: 4, name: 'Blue', kind: 'rail', nodeIds: [2, 3], color: '#335588' }],
+    interchanges: [{ id: 5, nodeIds: [1, 2], connectionType: 4 }],
+  })
+  const map = canvas(page).locator('#mapCanvas')
+  await expect.poll(() => layerHasColor(map, [199, 25, 98])).toBe(true)
+  await expect.poll(() => layerHasColor(map, [33, 181, 118])).toBe(true)
+})
+
+test('numbered markers match each code to the selected route on a shared station and a cluster', async ({ page }) => {
+  await start(page)
+  const drawn = await page.evaluateHandle(() => {
+    const codes = new Set<string>()
+    const paint = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      codes.add(args[0])
+      return paint.apply(this, args)
+    }
+    return codes
+  })
+  await openCanvasFixture(page, 'Per-line codes', {
+    settings: { automaticStationClusters: false, defaultStationStyleId: 9, defaultClusterStyleId: 9 },
+    stationStyles: [{
+      id: 9, name: 'Code', schema: 2, context: true, clusterOrigin: ['=cluster.center.x', '=cluster.center.y'],
+      layers: [
+        { shape: 'stationNumber', codePathId: '=item.id', repeat: { over: 'selected' }, width: 30, height: 18, fill: '#222222' },
+        { shape: 'lineCode', codePathId: '=item.id', repeat: { over: 'selected' }, x: -24, width: 24, height: 18, fill: '#222222' },
+        { shape: 'roundedRect', width: 80, height: 22, fill: '#ffffff' },
+      ],
+      collections: [{ name: 'selected', from: 'lines', where: "item.name == 'Show'" }],
+    }],
+    nodes: [0, 140, 180].map((x, i) => ({ id: i + 1, position: [x, 0], station: true })),
+    paths: [
+      { id: 10, kind: 'rail', name: 'Hide', nodeIds: [1, 2], numbering: { enabled: true, prefix: 'GF', numbers: { 1: '24', 2: '23' } } },
+      { id: 11, kind: 'rail', name: 'Show', nodeIds: [1, 3], numbering: { enabled: true, prefix: 'APM', numbers: { 1: '08', 3: '09' } } },
+    ],
+    interchanges: [{ id: 12, nodeIds: [2, 3], connectionType: 4 }],
+  })
+  await expect.poll(() => drawn.evaluate(codes => [...codes])).toEqual(expect.arrayContaining(['APM', '08', '09']))
+  expect(await drawn.evaluate(codes => [...codes].join(' '))).not.toMatch(/GF|24|23/)
+  await drawn.dispose()
+})
+
+for (const cluster of [false, true]) {
+  test(`two routes with the same station number keep separate rows on a ${cluster ? 'cluster' : 'shared station'}`, async ({ page }) => {
+    await start(page)
+    const rows = await page.evaluateHandle(() => {
+      const cells = new Map<string, Map<number, string>>()
+      const paint = CanvasRenderingContext2D.prototype.fillText
+      CanvasRenderingContext2D.prototype.fillText = function (...args) {
+        const text = args[0]
+        if (/^0[123]/.test(text)) {
+          const { e, f } = this.getTransform()
+          const key = String(f)
+          const row = cells.get(key) ?? new Map<number, string>()
+          row.set(e, text)
+          cells.set(key, row)
+        }
+        return paint.apply(this, args)
+      }
+      return cells
+    })
+    const second = cluster ? 4 : 2
+    await openCanvasFixture(page, 'Numbered interchange', {
+      settings: { automaticStationClusters: false, defaultStationStyleId: 9, defaultClusterStyleId: 9 },
+      stationStyles: [{
+        id: 9, name: 'Two columns', schema: 2, context: true, clusterOrigin: ['=cluster.center.x', '=cluster.center.y'],
+        layers: [
+          ...['lineCode', 'stationNumber'].map((shape, i) => ({
+            shape, codePathId: '=item.id', repeat: { over: 'lines' }, x: i ? 10 : -10, y: '=(i-0.5)*20',
+            width: 18, height: 16, fontSize: 12, fill: i ? '#21b576' : '#c71962', strokeWidth: 0,
+          })),
+          { shape: 'roundedRect', width: 48, height: 44, fill: '#ffffff' },
+        ],
+      }],
+      nodes: [[-80, 0], [0, 0], [0, 80], ...(cluster ? [[0, 12]] : [])]
+        .map((position, i) => ({ id: i + 1, position, station: i === 1 || i === 3 })),
+      paths: [
+        { id: 10, kind: 'rail', nodeIds: [1, 2], numbering: { enabled: true, prefix: '01', numbers: { 2: '03' } } },
+        { id: 11, kind: 'rail', nodeIds: [second, 3], numbering: { enabled: true, prefix: '02', numbers: { [second]: '03' } } },
+      ],
+      interchanges: cluster ? [{ id: 12, nodeIds: [2, 4], connectionType: 4 }] : [],
+    })
+    await expect.poll(() => rows.evaluate(cells => [...new Set([...cells.values()].map(row =>
+      [...row].sort(([x], [y]) => x - y).map(([, text]) => text).join('|'),
+    ))].sort())).toEqual(['01|03', '02|03'])
+    await rows.dispose()
+
+    // Text calls alone cannot catch a background painted over the code cells.
+    await button(page, '视角').click()
+    await button(page, '2.5D 视图').click()
+    const rotation = page.locator('.angle-controls').getByRole('slider', { name: '旋转角度' })
+    const scene = canvas(page).locator('#mapCanvas')
+    for (const angle of ['60', '135']) {
+      await rotation.fill(angle)
+      await expect(rotation).toHaveValue(angle)
+      await expect(page.locator('.canvas-stage')).toHaveAttribute('data-angle-preview', 'false')
+      await expect.poll(() => layerHasColor(scene, [199, 25, 98])).toBe(true)
+      await expect.poll(() => layerHasColor(scene, [33, 181, 118])).toBe(true)
+    }
+  })
+}
+
+test('custom stations can leave and rejoin a nearby automatic cluster', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Automatic cluster', {
+    stationStyles: [{ id: 9, name: 'Group', schema: 2, context: true, clusterFallback: true,
+      layers: [{ shape: 'ellipse', width: 16, height: 16 }] }],
+    nodes: ['First', 'Second'].map((name, i) => ({ id: i + 1, name, station: true, stationStyleId: 9, position: [20 * i, 0] })),
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'First', exact: true }).click()
+  await button(page, '脱离站簇').click()
+  await button(page, '允许自动成簇').click()
+  await expect(button(page, '脱离站簇')).toBeVisible()
+})
+
+test('manual station clusters support removing one member and undoing the change', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Manual cluster', {
+    nodes: ['First', 'Second', 'Third'].map((name, i) => ({ id: i + 1, name, station: true, position: [20 * i, 0] })),
+    interchanges: [{ id: 10, connectionType: 4, nodeIds: [1, 2, 3] }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('button', { name: /^车站/ }).click()
+  await content.getByRole('button', { name: 'Second', exact: true }).click()
+  await button(page, '脱离站簇').click()
+  await expect(button(page, '允许自动成簇')).toBeVisible()
+  const result = await savedProject(page)
+  expect(result.interchanges).toMatchObject([{ id: 10, nodeIds: [1, 3] }])
+  expect(result.nodes).toHaveLength(3)
+  await undo(page).click()
+  expect((await savedProject(page)).interchanges).toMatchObject([{ id: 10, nodeIds: [1, 2, 3] }])
+})
+
+test('dissolving a cluster keeps its stations and allows reconnecting them', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await start(page)
+  await openCanvasFixture(page, 'Connect stations', {
+    nodes: [{ id: 1, station: true, position: [-150, 0] }, { id: 2, station: true, position: [150, 0] }],
+  })
+  await button(page, '缩放比例').click()
+  const center = await position(page, .5, .5)
+  for (let i = 0; i < 2; ++i) {
+    await page.locator('.rail-bar:visible').getByRole('button', { name: '换乘', exact: true }).click()
+    await page.locator('.inspector-panel').getByRole('combobox', { name: '换乘类型', exact: true }).click()
+    await page.getByRole('option', { name: '换乘站簇', exact: true }).click()
+    await page.mouse.click(center.x - 150, center.y)
+    await page.mouse.click(center.x + 150, center.y)
+    await expect(button(page, '解散站簇')).toBeVisible()
+    if (!i) {
+      await button(page, '解散站簇').click()
+      const data = await savedProject(page)
+      expect(data.nodes).toHaveLength(2)
+      expect(data.interchanges).toEqual([])
+    }
+  }
+  const data = await savedProject(page)
+  expect(data.interchanges).toMatchObject([{ nodeIds: [1, 2], connectionType: 4 }])
+  expect(data.nodes).toMatchObject([{ separateCluster: false }, { separateCluster: false }])
+})
+
+test('dissolving a cluster preserves another cluster sharing its middle station', async ({ page }) => {
+  await start(page)
+  await openCanvasFixture(page, 'Shared station', {
+    nodes: [1, 2, 3].map(id => ({ id, station: true, position: [id * 20, 0] })),
+    interchanges: [{ id: 10, connectionType: 4, nodeIds: [1, 2] }, { id: 11, connectionType: 4, nodeIds: [2, 3] }],
+  })
+  const content = page.locator('.content-panel')
+  await content.getByRole('combobox', { name: '更多类别' }).click()
+  await page.getByRole('option', { name: /^换乘/ }).click()
+  await expect(content.locator('.object-results .outline-name')).toHaveCount(2)
+  await content.locator('.object-results .outline-name').first().click()
+  await button(page, '解散站簇').click()
+  const data = await savedProject(page)
+  expect(data.interchanges).toHaveLength(1)
+  expect(data.interchanges![0].nodeIds).toContain(2)
+  expect(data.nodes!.find(node => node.id === 2)?.separateCluster).not.toBe(true)
+})
+
+test('RAILS SVG icons support standalone export and version checks', async ({ page }) => {
+  await start(page)
+  await button(page, '样式').click()
+  const panel = page.locator('.style-panel')
+  const dialog = page.getByRole('dialog', { name: '导入样式包' })
+  const apply = dialog.getByRole('button', { name: '导入所选样式' })
+  async function preview(version: string) {
+    const payload = {
+      schema: 'railx.styles', version: 2, name: '城市交通', meta: { packageName: 'test.icons', version },
+      pathStyles: [], stationStyles: [],
+      icons: [{ name: '换乘标志', resourceKey: 'transfer',
+        svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="12"/></svg>' }],
+    }
+    await page.getByTestId('open-style-package').setInputFiles({
+      name: 'city.rails', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(payload)),
+    })
+    await expect(dialog.locator('.style-package-thumb img')).toBeVisible()
+  }
+  const open = panel.getByRole('button', { name: '导入样式包' }).first()
+  await open.click()
+  await preview('1.9')
+  await apply.click()
+  await expect(dialog).toBeHidden()
+  await open.click()
+  await preview('1.9')
+  await expect(apply).toBeDisabled()
+  await preview('1.10')
+  await expect(dialog.getByText('升级', { exact: true })).toBeVisible()
+  await apply.click()
+  await expect(dialog).toBeHidden()
+  await open.click()
+  await preview('1.9')
+  await expect(dialog.getByText('项目中已有更高版本，无法降级')).toBeVisible()
+  await expect(apply).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await panel.getByRole('button', { name: '导出样式包' }).first().click()
+  const out = page.getByRole('dialog', { name: '导出样式包' })
+  await out.getByRole('button', { name: '图标', exact: true }).click()
+  await out.getByRole('textbox', { name: '搜索样式' }).fill('换乘标志')
+  await out.getByRole('button', { name: /换乘标志/ }).click()
+  const download = page.waitForEvent('download')
+  await out.getByRole('button', { name: '下载 RAILS' }).click()
+  const data = JSON.parse(await readFile((await (await download).path())!, 'utf8'))
+  expect(data.meta).toMatchObject({ packageName: "test.icons", version: "1.10" })
+  expect(data.icons).toEqual([expect.objectContaining({ resourceKey: 'transfer', svg: expect.stringContaining('<circle') })])
+  expect(data.icons[0]).not.toHaveProperty('assetId')
+})
+
+test('Style Store iframe installs a .rails package directly into the editor', async ({ page }) => {
+  const pkg = {
+    schema: 'railx.styles', version: 2, name: '商店示例包', meta: { packageName: 'store.demo', version: '1.0.0' },
+    pathStyles: [], stationStyles: [],
+    icons: [{ name: '商店图标', resourceKey: 'shop', svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" fill="#5364d9"/></svg>' }],
+  }
+  await page.route('**/mock-store/**', route => {
+    const body = `<!doctype html><html><body><button id="install">安装</button><script>
+      const params = new URLSearchParams(location.search);
+      const editorOrigin = params.get('editorOrigin');
+      window.addEventListener('message', e => {
+        if (e.data?.type === 'railx-store:init:v1') e.source.postMessage({ type: 'railx-store:ready:v1' }, e.origin);
+      });
+      document.getElementById('install').addEventListener('click', () => {
+        const bytes = new TextEncoder().encode(${JSON.stringify(JSON.stringify(pkg))}).buffer;
+        window.parent.postMessage({ type: 'railx-store:install:v1', name: 'store-demo.rails', bytes }, editorOrigin, [bytes]);
+      });
+    </script></body></html>`
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body })
+  })
+  await start(page)
+  await openCanvasFixture(page, 'Style store install', {})
+  await page.evaluate(() => { (window as unknown as { __RAILX_STYLE_STORE_URL__?: string }).__RAILX_STYLE_STORE_URL__ = location.origin + '/mock-store/' })
+  await button(page, '样式').click()
+  await page.locator('.style-panel').getByRole('button', { name: '样式商店', exact: true }).click()
+  const storeDialog = page.getByRole('dialog', { name: '样式商店' })
+  await expect(storeDialog).toBeVisible()
+  const frame = storeDialog.frameLocator('iframe.style-store-frame')
+  await frame.getByRole('button', { name: '安装' }).click()
+  await expect(storeDialog).toBeHidden()
+  const importDialog = page.getByRole('dialog', { name: '导入样式包' })
+  await expect(importDialog).toBeVisible()
+  await expect(importDialog.getByRole('button', { name: '选择 RAILS 文件' })).toHaveCount(0)
+  await expect(importDialog.getByText('已缓存样式包')).toHaveCount(0)
+  await expect(importDialog.getByText('商店示例包', { exact: true })).toBeVisible()
+  await importDialog.getByRole('button', { name: '导入所选样式' }).click()
+  await expect(importDialog).toBeHidden()
+  await page.keyboard.press('Escape')
+  const saved = await savedProject(page)
+  expect(saved.icons).toEqual([expect.objectContaining({ name: '商店图标' })])
+})
+
+test('style library default change migrates inherited label overrides in one undo', async ({ page }) => {
+  await start(page)
+  const labelOffset = [-60, 0]
+  const stationLabelOverrides = { 'main/offset/0': 42 }
+  await openCanvasFixture(page, 'Station name placement', {
+    settings: { defaultStationStyleId: 'builtin:jr' },
+    nodes: [
+      { id: 1, position: [0, 0], name: 'West', station: true, labelOffset, stationLabelOverrides },
+      { id: 2, position: [160, 0], name: 'East', station: true, stationStyleId: 'builtin:jr', stationLabelOverrides },
+    ],
+  })
+  await button(page, '样式').click()
+  const panel = page.locator('.style-panel')
+  await panel.getByRole('option', { name: '菱形', exact: true }).click()
+  const change = panel.getByRole('button', { name: '设为默认车站样式' })
+  await change.click()
+  const confirm = page.getByRole('dialog', { name: '设为默认车站样式' })
+  await confirm.getByRole('button', { name: '取消', exact: true }).click()
+  await change.click()
+  await confirm.getByRole('button', { name: '应用', exact: true }).click()
+  await page.getByRole('dialog', { name: '样式管理' }).getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(undo(page)).toBeEnabled()
+  const saved = await savedProject(page)
+  expect(saved.settings?.defaultStationStyleId).toBe('builtin:diamond')
+  expect(saved.nodes![0].labelOffset).toEqual(labelOffset)
+  expect(saved.nodes![0].stationLabelOverrides).toBeUndefined()
+  expect(saved.nodes![0].stationStyleId).toBeUndefined()
+  expect(saved.nodes![1].stationLabelOverrides).toEqual(stationLabelOverrides)
+  await undo(page).click()
+  const restored = await savedProject(page)
+  expect(restored.settings?.defaultStationStyleId).toBe('builtin:jr')
+  expect(restored.nodes![0]).toMatchObject({ labelOffset, stationLabelOverrides })
+})
+
+test('switching station styles preserves implicit and computed name placement globally and individually', async ({ page }) => {
+  await start(page)
+  const results = await page.evaluate(async () => {
+    const { RailMap }: typeof import('@railability/editor-sdk') = await import(new URL('railability/map.js', document.baseURI).href)
+    const host = document.createElement('div')
+    host.style.cssText = 'position:fixed;inset:0;pointer-events:none'
+    document.body.append(host)
+    const map = await RailMap.create(host, { editable: true, controls: false, attribution: false })
+    const style = (id: number, x: number) => ({
+      id, name: 'Style ' + id, schema: 2, layers: [{ shape: 'ellipse', width: 12, height: 12 }],
+      label: { bound: true, main: { size: 20, anchor: [Math.sign(x), 0], offset: [x, 0] } },
+    })
+    const rows = []
+    try {
+      for (const global of [false, true]) for (const from of [null, 11]) {
+        const doc = {
+          schema: 'railx.project', version: 4, settings: from ? { defaultStationStyleId: from } : {},
+          stationStyles: [style(11, -60), style(12, 50)],
+          nodes: [{ id: 1, station: true, name: 'West', position: [0, 0] }], paths: [],
+        }
+        await map.load(new TextEncoder().encode(JSON.stringify(doc)), { fit: false })
+        const hit = () => map.inspect({ op: 'stationLabelHit', id: 1, point: map.project(from ? [-70, 0] : [0, -24]) })
+        const before = hit()
+        const { commands } = global ? map.inspect({ op: 'stationStyleDefaults', target: 12 })
+          : map.inspect({ op: 'stationStyleSwitch', target: 12, ids: [1] })
+        if (global) commands.push({ op: 'root', root: 'settings', value: { ...map.getRoot('settings'), defaultStationStyleId: 12 } })
+        await map.edit(commands)
+        const after = hit()
+        const node = map.get({ collection: 'nodes', id: 1 })
+        await map.undo()
+        const undone = hit()
+        await map.redo()
+        rows.push({ from, global, before, after, undone, redone: hit(), node })
+      }
+      return rows
+    } finally { map.destroy(); host.remove() }
+  })
+  for (const row of results) {
+    expect(row.before).not.toBeNull()
+    expect(row.after).not.toBeNull()
+    expect(row.node?.stationStyleId).toBe(row.global ? undefined : 12)
+    if (row.from) expect(row.after).toEqual(row.before)
+    else expect(row.node?.labelOffset).toEqual([0, -18])
+    expect(row.undone).toEqual(row.before)
+    expect(row.redone).toEqual(row.after)
+  }
 })

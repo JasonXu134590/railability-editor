@@ -82,6 +82,7 @@ type WorksheetNames = [string, string]
 type WorksheetDraft = { before: WorksheetNames; after: WorksheetNames }
 const worksheet = reactive<Record<number, Record<number, WorksheetDraft>>>({})
 const worksheetPage = ref(0)
+const worksheetChangedCount = ref(0)
 const localError = reactive<Partial<Record<Tool, string>>>({})
 const pendingEdit = shallowRef<WorkbenchEdit>()
 const replacePreview = shallowRef<{ revision: number; key: string; rows: EditorWorkerResults['replace'] }>()
@@ -101,9 +102,16 @@ const range = computed(() => {
   }
 })
 const fullRange = computed(() => range.value?.start === 0 && range.value.end + 1 === currentLine.value?.nodeIds.length)
-const worksheetIds = computed(() => range.value && currentLine.value
+const worksheetIds = computed(() => active.value === 'worksheet' && range.value && currentLine.value
   ? [...new Set(currentLine.value.nodeIds.slice(range.value.start, range.value.end + 1))] : [])
 const worksheetScope = computed(() => new Set(worksheetIds.value))
+watch(worksheetScope, scope => {
+  let count = 0
+  for (const id of Object.keys(worksheet[line.value ?? -1] ?? {})) {
+    if (scope.has(Number(id))) count++
+  }
+  worksheetChangedCount.value = count
+}, { flush: 'sync' })
 const lineOptions = computed(() => {
   const items = lineList.value?.items ?? []
   const chosen = currentLine.value
@@ -179,11 +187,11 @@ defineExpose({ openTool, setRouteEndpoint, mileageDirty })
 let lastMileageLine = ''
 const auditFilter = ref<'all' | 'unnamed' | 'duplicate' | 'reference' | 'connection' | 'mileage'>('all')
 const auditFilterMatchers: Record<Exclude<typeof auditFilter.value, 'all'>, RegExp> = {
-  unnamed: /未命名|无名|名称なし|無名|unnamed|blank|empty/i,
-  duplicate: /重复|重複|duplicate/i,
-  reference: /引用|不存在|缺失|样式|参照|スタイル|欠落|reference|missing|style/i,
-  connection: /连接|孤立|换乘|端点|节点|接続|乗換|ノード|端点|connect|orphan|interchange|node/i,
-  mileage: /里程|票价|距离|キロ|運賃|距離|mileage|fare|distance/i,
+  unnamed: /未命名|[无無]名|名称なし|unnamed|blank|empty/i,
+  duplicate: /重[复複覆]|duplicate/i,
+  reference: /引用|不存在|缺失|[样樣]式|参照|スタイル|欠落|reference|missing|style/i,
+  connection: /连接|連線|連接|孤立|换乘|轉乘|端[点點]|節點|节点|接続|乗換|ノード|connect|orphan|interchange|node/i,
+  mileage: /里程|票[价價]|距[离離]|キロ|運賃|mileage|fare|distance/i,
 }
 const stations = computed(() => {
   const instance = map.value
@@ -368,6 +376,10 @@ watch(() => visible, open => {
   if (active.value === 'routes' && routeFormRevision !== info.value?.revision && !status.routes.running) void runNative('routes', 'form')
   if (active.value === 'mileage' && !output.value.mileage && !status.mileage.running && map.value) void runNative('mileage', 'lines')
 })
+watch(locale, () => {
+  routeFormRevision = undefined
+  if (visible && active.value === 'routes' && !status.routes.running) void runNative('routes', 'form')
+})
 watch([primary, store.pickedInterval], () => {
   if (store.panel.value === 'toolbox' && lineTools.some(key => key === active.value)) {
     syncCanvasScope(active.value as LineTool)
@@ -409,6 +421,7 @@ watch(generation, () => {
   linePage.value = 0
   worksheetPage.value = 0
   for (const key of Object.keys(worksheet)) delete worksheet[Number(key)]
+  worksheetChangedCount.value = 0
   for (const target of Object.keys(localError) as Tool[]) delete localError[target]
   if (visible && active.value === 'routes') void runNative('routes', 'form')
   if (visible && active.value === 'mileage') void runNative('mileage', 'lines')
@@ -456,8 +469,7 @@ async function runNative(tool: NativeTool, action: string, preserveError = false
     && (!naming || JSON.stringify(inputs[tool]) === JSON.stringify(settings))
   try {
     let payload: Record<string, unknown> = { ...settings }
-    let project: JsonObject | undefined
-    let data: JsonObject | undefined
+    let requestContext: EditorWorkerResults['toolData'] | undefined
     if (tool === 'names') {
       if (settings['name-avoid'] !== 'no') payload.existingNames = instance.inspect({ op: 'existingStationNames' })
       if (action === 'apply-selection') payload.count = String(selected.length)
@@ -479,8 +491,7 @@ async function runNative(tool: NativeTool, action: string, preserveError = false
         return
       }
       networkData = { revision, generation: document, tool: name, locale: language, data: context }
-      project = context.project
-      data = context.data ?? {}
+      requestContext = context
       if (tool === 'routes' && (context.missing > 0 || !context.sections) && settings['route-metric'] === 'mileage') {
         if (action !== 'form') throw new Error(t('实际里程不可用') + ' · ' + context.missing + ' / ' + context.sections)
         settings['route-metric'] = 'balanced'
@@ -490,9 +501,9 @@ async function runNative(tool: NativeTool, action: string, preserveError = false
     }
     if (action === 'form') payload = { ...payload, 'route-start': '', 'route-end': '' }
     const result = await client.run(tool === 'names' ? 'placeNames' : tool, {
-      action: action === 'form' ? 'route' : action, inputs: payload, project, data,
+      action: action === 'form' ? 'route' : action, inputs: payload,
       state: output.value[tool]?.value.state ?? {},
-    }, language)
+    }, language, requestContext)
     if (!current()) {
       if (jobs.get(tool) === job && (tool !== 'routes' || action !== 'form')) {
         status[tool].error = t(naming && info.value?.revision === revision
@@ -507,7 +518,7 @@ async function runNative(tool: NativeTool, action: string, preserveError = false
       mileageDirty.value ||= Object.entries(result.inputs).some(([key, value]) => key.startsWith('distance-') && !!value && value !== settings[key])
     }
     if (result.inputs) Object.assign(inputs[tool], result.inputs)
-    if (tool === 'routes' && result.fields) routeFormRevision = revision
+    if (tool === 'routes' && result.fields && language === locale.value) routeFormRevision = revision
     if (action === 'form' && output.value.routes) {
       output.value = { ...output.value, routes: { value: { ...output.value.routes.value, fields: result.fields }, revision: output.value.routes.revision } }
     } else {
@@ -539,7 +550,7 @@ async function runNative(tool: NativeTool, action: string, preserveError = false
       idleWorker = client
       idleTimer = setTimeout(releaseIdleWorker, 30_000)
       if (tool === 'routes' && visible && active.value === 'routes' && generation.value === document &&
-        info.value?.revision !== revision && routeFormRevision !== info.value?.revision) {
+        (info.value?.revision !== revision || language !== locale.value) && routeFormRevision !== info.value?.revision) {
         void runNative('routes', 'form', action !== 'form')
       }
     }
@@ -616,7 +627,7 @@ async function applyWorkbench() {
   if (!tool || !edit || !workbenchPreview.value?.count) return
   if (!await apply(tool, edit)) return
   clearWorkbenchPreview()
-  if (edit.op === 'worksheet' && worksheet[edit.id]) for (const [id] of edit.rows) delete worksheet[edit.id][id]
+  if (edit.op === 'worksheet') for (const [id] of edit.rows) setWorksheetDraft(edit.id, id)
 }
 
 const geometryFields = computed(() => {
@@ -638,19 +649,19 @@ watch([geometryNumbers, fixed, start, end, corners], () => {
   if (active.value) localError[active.value] = ''
 }, { flush: 'sync' })
 
-const worksheetEdits = computed(() => {
+function collectWorksheetEdits(lineId: number) {
   const rows: [number, string, string][] = []
   const baseline: typeof rows = []
-  if (line.value === undefined) return { rows, baseline }
-  for (const [key, draft] of Object.entries(worksheet[line.value] ?? {})) {
+  const scope = worksheetScope.value
+  for (const [key, draft] of Object.entries(worksheet[lineId] ?? {})) {
     const id = Number(key)
-    if (worksheetScope.value.has(id) && (draft.before[0] !== draft.after[0] || draft.before[1] !== draft.after[1])) {
+    if (scope.has(id)) {
       rows.push([id, ...draft.after])
       baseline.push([id, ...draft.before])
     }
   }
   return { rows, baseline }
-})
+}
 function previewLine(tool: LineTool, cornersOnly = false) {
   const id = line.value
   if (id === undefined) return
@@ -660,7 +671,7 @@ function previewLine(tool: LineTool, cornersOnly = false) {
     return
   }
   if (tool === 'worksheet') {
-    void query(tool, { op: 'worksheet', id, ...worksheetEdits.value })
+    void query(tool, { op: 'worksheet', id, ...collectWorksheetEdits(id) })
     return
   }
   if (tool === 'spacing') {
@@ -700,13 +711,21 @@ function worksheetDraft(existing: WorksheetDraft | undefined, live: WorksheetNam
   }
   return { before, after }
 }
+function setWorksheetDraft(lineId: number, id: number, draft?: WorksheetDraft) {
+  const drafts = worksheet[lineId]
+  const hadDraft = drafts?.[id] !== undefined
+  const changed = !!draft && (draft.before[0] !== draft.after[0] || draft.before[1] !== draft.after[1])
+  if (changed) (worksheet[lineId] ??= {})[id] = draft
+  else if (hadDraft) delete drafts[id]
+  if (hadDraft !== changed && lineId === line.value && worksheetScope.value.has(id)) {
+    worksheetChangedCount.value += changed ? 1 : -1
+  }
+}
 function updateWorksheet(id: number, side: 0 | 1, value: string, live: WorksheetNames) {
   if (line.value === undefined || busy.value) return
-  worksheet[line.value] ??= {}
-  const drafts = worksheet[line.value]
-  const draft = worksheetDraft(drafts[id], live)
+  const draft = worksheetDraft(worksheet[line.value]?.[id], live)
   draft.after[side] = value
-  drafts[id] = draft
+  setWorksheetDraft(line.value, id, draft)
   clearWorkbenchPreview()
   localError.worksheet = ''
 }
@@ -738,9 +757,7 @@ function pasteWorksheet(event: ClipboardEvent, index: number, side: number) {
     cells.forEach((cell, offset) => { draft.after[side + offset] = cell })
     edits.set(node.id, draft)
   }
-  worksheet[line.value] ??= {}
-  const drafts = worksheet[line.value]
-  for (const [id, draft] of edits) drafts[id] = draft
+  for (const [id, draft] of edits) setWorksheetDraft(line.value, id, draft)
   clearWorkbenchPreview()
   localError.worksheet = ''
 }
@@ -748,7 +765,7 @@ function pasteWorksheet(event: ClipboardEvent, index: number, side: number) {
 function reloadWorksheet() {
   if (line.value === undefined) return
   const drafts = worksheet[line.value]
-  if (drafts) for (const id of Object.keys(drafts).map(Number)) if (worksheetScope.value.has(id)) delete drafts[id]
+  if (drafts) for (const id of Object.keys(drafts).map(Number)) if (worksheetScope.value.has(id)) setWorksheetDraft(line.value, id)
   clearWorkbenchPreview()
   localError.worksheet = ''
 }
@@ -985,8 +1002,8 @@ const operationLabels: Record<string, string> = {
           </div>
           <VlPagination v-if="worksheetIds.length > 35" :page="worksheetPage + 1"
             :total-pages="Math.ceil(worksheetIds.length / 35)" :max-visible="3" @update:page="worksheetPage = $event - 1" />
-          <div v-if="worksheetEdits.rows.length" class="button-row">
-            <VlBadge tone="primary" size="xs">{{ t('已修改 {0} 站', worksheetEdits.rows.length) }}</VlBadge>
+          <div v-if="worksheetChangedCount" class="button-row">
+            <VlBadge tone="primary" size="xs">{{ t('已修改 {0} 站', worksheetChangedCount) }}</VlBadge>
             <VlButton size="sm" :disabled="busy" @click="reloadWorksheet">{{ t('重新读取当前范围的站名') }}</VlButton>
           </div>
         </template>
@@ -1004,7 +1021,7 @@ const operationLabels: Record<string, string> = {
             @click="previewLine('geometry', true)">{{ t('仅批量修改圆角') }}</VlButton>
         </template>
         <VlButton v-if="!workbenchPreview" :disabled="busy || !!queryController || !range ||
-          (active === 'worksheet' ? !worksheetEdits.rows.length : range.start === range.end)" @click="previewLine(active)">
+          (active === 'worksheet' ? !worksheetChangedCount : range.start === range.end)" @click="previewLine(active)">
           {{ t(active === 'worksheet' ? '预览工作表修改' : active === 'spacing' ? '预览沿线等距分布' : '预览') }}
         </VlButton>
       </template>

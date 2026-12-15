@@ -19,7 +19,7 @@ npm ci
 npm run dev
 ```
 
-`npm ci` 会从 npm registry 安装 `package-lock.json` 锁定的 `@railability/editor-sdk`。
+`npm ci` 会安装 `package-lock.json` 锁定的依赖，其中 `@railability/editor-sdk` 和 `@railability/sdk` 均从 npm 获取。
 
 `vendor/valance-ui-vue` 随仓库分发，含 Next 的轨道蓝配色和分段控件无障碍标签调整。Valance UI 采用 MIT 许可。[上游仓库](https://github.com/Mizauka/ValanceUI) · [许可原文](vendor/valance-ui-vue/LICENSE)
 
@@ -34,9 +34,9 @@ npm run test:e2e     # Playwright 浏览器端到端测试（首次需 npx playw
 
 ## 内核联调
 
-首次在 Core 安装依赖时运行 `npm ci`。改动 Core 后，在 WSL 的 Core 仓库运行 `npm run build:editor-sdk`，再用 `npm pack ./target/editor-sdk --pack-destination ./target` 生成本地 `.tgz`。只改 SDK 的 TypeScript 或 CSS 时，可用 `npm run build:editor-sdk -- --skip-wasm` 复用已有 WASM。
+首次在 Core 安装依赖时运行 `npm ci`。改动 Core 后，在 WSL 的 Core 仓库运行 `npm run build:editor-sdk`，再用 `npm pack ./dist/editor-sdk --pack-destination ./target` 生成本地 `.tgz`。只改 SDK 的 TypeScript 或 CSS 时，可用 `npm run build:editor-sdk -- --skip-wasm` 复用已有 WASM。
 
-在 Next 仓库运行 `npm install --no-save <tarball 路径>`，然后用 `npm run dev -- --force` 重启开发服务器。执行 `npm ci` 可恢复锁定的 npm 版本。
+在 Next 仓库运行 `npm install --no-save <tarball 路径>`，然后用 `npm run dev -- --force` 重启开发服务器。执行 `npm ci` 可恢复锁文件指定的 SDK。
 
 ## 许可
 

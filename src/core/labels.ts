@@ -1,3 +1,4 @@
+import { styleText } from './styleText'
 import type { Collection, Entity, ObjectRef } from '@railability/editor-sdk'
 import type { Tool } from './editorStore'
 import { t } from './i18n'
@@ -54,6 +55,10 @@ export const connectionTypeOptions: readonly [0 | 1 | 2 | 3 | 4, string][] = [
 ]
 
 export function objectLabel(item: Entity, collection: Collection): string {
+  if (collection === 'stationStyles' || collection === 'pathStyles') {
+    const label = styleText(item, 'name')
+    if (label) return label
+  }
   if (collection === 'annotations' && item.kind === 'note') return String(item.text || t('注释'))
   return String(item.name || item.text || item.secondaryName || (collection === 'nodes' && t(item.station ? '车站' : '节点')) || t(collectionLabels[collection])) +
     (item.name || item.text || item.secondaryName ? '' : ' #' + item.id)

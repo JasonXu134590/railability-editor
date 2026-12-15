@@ -4,7 +4,7 @@ import { registerIcons, type IconNode } from '@valance-ui/vue'
  * Custom flat-geometric rail editor icons registered into ValanceUI's icon registry.
  * All icons follow ValanceUI's 24×24 source geometry, normalized to the ValanceUI viewBox at registration.
  */
-export const EDITOR_ICONS: Record<string, IconNode[]> = {
+const EDITOR_ICONS: Record<string, IconNode[]> = {
   'rail-select': [
     { tag: 'path', attrs: { d: 'm5 3 14 9-7 1-3 7L5 3Z', fill: 'currentColor', 'stroke-linejoin': 'round' } },
   ],
@@ -89,9 +89,6 @@ export const EDITOR_ICONS: Record<string, IconNode[]> = {
   'rail-locate': [
     { tag: 'circle', attrs: { cx: 12, cy: 12, r: 5 } },
     { tag: 'path', attrs: { d: 'M12 2v4M12 18v4M2 12h4M18 12h4' } },
-  ],
-  'rail-print': [
-    { tag: 'path', attrs: { d: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6z' } },
   ],
   'rail-panel-grip': [
     { tag: 'path', attrs: { d: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', 'stroke-width': 3, 'stroke-linecap': 'round' } },

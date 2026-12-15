@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlButton, VlInput, VlSelect } from '@valance-ui/vue'
-import ColorLibrary from './ColorLibrary.vue'
-import { updateColor } from '@/core/colorLibrary'
+import { VlButton, VlDivider, VlIconButton, VlInput, VlSelect } from '@valance-ui/vue'
+import StyleColorField from './style-editor/StyleColorField.vue'
 import type { JsonObject, JsonValue } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'
 import { options } from '@/core/labels'
@@ -53,7 +52,7 @@ function addAngle() {
 </script>
 
 <template>
-  <div class="field-stack">
+  <div class="style-hatch-fields field-stack">
     <VlSelect :model-value="mode" :label="t('图案')" :options="options(modes)"
       @update:model-value="changeMode($event as HatchMode)" />
     <template v-if="hatch">
@@ -63,22 +62,26 @@ function addAngle() {
           :error="hatchNumber(hatch[key], min, max) === undefined ? t('请输入有效数值') : undefined"
           @update:model-value="update(key, $event)" />
       </div>
-      <div class="style-color-row">
-        <VlInput :model-value="String(hatch.color ?? '#333333')" :label="t('图案颜色')" placeholder="#333333"
-          @update:model-value="update('color', $event)" @change="updateColor(String(hatch.color || '#333333'))" />
-        <input type="color" :value="/^#[0-9a-fA-F]{6}$/.test(String(hatch.color || '')) ? String(hatch.color) : '#333333'" :aria-label="t('图案颜色')"
-          @input="update('color', ($event.target as HTMLInputElement).value)" @change="updateColor(($event.target as HTMLInputElement).value)">
+      <StyleColorField
+        :label="t('图案颜色')"
+        :color="String(hatch.color ?? '#333333')"
+        fallback="#333333"
+        @update:color="val => update('color', val)" />
+      <VlDivider />
+      <div class="style-hatch-angles field-stack">
+        <div v-for="(angle, index) in angles" :key="index" class="style-hatch-angle-row">
+          <VlInput :label="t('图案角度') + ' ' + (index + 1)" :model-value="String(angle)" inputmode="decimal"
+            :error="hatchNumber(angle, -180, 180) === undefined ? t('请输入有效数值') : undefined"
+            @update:model-value="setAngle(index, $event)" />
+          <VlIconButton size="sm" icon="trash" tone="danger" surface="transparent"
+            :disabled="angles.length <= 1"
+            :title="t('删除角度') + ' ' + (index + 1)"
+            :aria-label="t('删除角度') + ' ' + (index + 1)"
+            @click="removeAngle(index)" />
+        </div>
+        <VlButton size="xs" variant="outline" icon="plus" block :disabled="angles.length >= 8"
+          @click="addAngle">{{ t('添加角度') }}</VlButton>
       </div>
-      <ColorLibrary :value="String(hatch.color || '#333333')" @pick="update('color', $event); updateColor($event)" />
-      <div v-for="(angle, index) in angles" :key="index" class="group-add-row">
-        <VlInput :label="t('图案角度') + ' ' + (index + 1)" :model-value="String(angle)" inputmode="decimal"
-          :error="hatchNumber(angle, -180, 180) === undefined ? t('请输入有效数值') : undefined"
-          @update:model-value="setAngle(index, $event)" />
-        <VlButton size="sm" :disabled="angles.length <= 1" :aria-label="t('删除角度') + ' ' + (index + 1)"
-          @click="removeAngle(index)">{{ t('删除') }}</VlButton>
-      </div>
-      <VlButton size="sm" :disabled="angles.length >= 8"
-        @click="addAngle">{{ t('添加角度') }}</VlButton>
     </template>
   </div>
 </template>

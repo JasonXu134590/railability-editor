@@ -1,12 +1,15 @@
+import { stationParamBuffer } from './stationParams'
+import { clearStationSelectionCache } from './stationStyleSdk'
+import { clearStationThumbCache } from '@/components/style-editor/styleThumb'
 import { computed, markRaw, ref, shallowRef, watch } from 'vue'
 import { useThemeMode } from '@valance-ui/vue'
-import { RailMap, type Bounds, type DocumentInfo, type DrawingInsertion, type EditorEdit, type EditorQueryResults, type EditorWorkerResults, type JsonObject, type JsonValue, type LoadStage, type ObjectRef, type PathGeometry, type PickedInterval, type Point, type Source, type StyleReference, type View } from '@railability/editor-sdk'
+import { RailMap, type Bounds, type Command, type DocumentInfo, type DrawingInsertion, type EditorEdit, type EditorQueryResults, type EditorWorkerResults, type JsonObject, type JsonValue, type LoadStage, type ObjectRef, type PathGeometry, type PickedInterval, type Point, type Source, type StyleReference, type View } from '@railability/editor-sdk'
 import { t, useEditorI18n } from './i18n'
 import { editorViewOptions, loadCanvasPreferences, saveCanvasPreferences } from './canvasPreferences'
 import { drawingGeometries, type DrawingGeometryChoice } from './labels'
 import { isNativeFile, writeLocalDocument, type ConflictChoice, type LocalDocument, type LocalHandle } from './localDocument'
 import {
-  clearRecoverySnapshot, downloadBlob, loadAutosaveSettings, loadDeveloperMode,
+  clearRecoverySnapshot, DEV_KEY, downloadBlob, loadAutosaveSettings, loadDeveloperMode,
   listRecoverySnapshots, loadSnapSettings, loadWorkspaceMode, sanitizeFilename, saveAutosaveSettings,
   saveDeveloperMode, saveRecoverySnapshot, saveSnapSettings, saveWorkspaceMode,
   type RecoveryRecord,
@@ -24,7 +27,7 @@ export interface ViewBookmark extends JsonObject {
   pitch?: number
   elevation?: number
 }
-export interface InlineDraft {
+interface InlineDraft {
   target: ObjectRef
   field: string
   value: string
@@ -40,6 +43,12 @@ export interface TextPreview {
   secondaryText: string
 }
 
+export interface LabelOffsetPreview {
+  target: ObjectRef<'nodes'>
+  path: string
+  value: number
+}
+
 export const sameObject = (a?: ObjectRef | null, b?: ObjectRef | null) => a?.collection === b?.collection && a?.id === b?.id
 export const objectKey = (target: ObjectRef) => target.collection + ':' + target.id
 const newBackupId = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(16)).join('-')
@@ -49,7 +58,6 @@ export function createEditorStore() {
   const info = shallowRef<DocumentInfo | null>(null)
   const view = shallowRef<View>({ x: 0, y: 0, zoom: 1 })
   const zoom = shallowRef(1)
-  const cursorWorld = shallowRef<Point | null>(null)
   const overlayDiagnostics = { milliseconds: null as number | null }
   let navigatingCount = 0
   const navigatingListeners = new Set<(active: boolean) => void>()
@@ -88,7 +96,14 @@ export function createEditorStore() {
   const panel = ref<Panel | null>(window.innerWidth > 960 && loadWorkspaceMode() === 'edit' ? 'content' : null)
   const propertiesOpen = ref(false)
   const snap = shallowRef(loadSnapSettings())
-  const developer = ref(loadDeveloperMode())
+  const developerPreference = ref(loadDeveloperMode())
+  const developer = computed({
+    get: () => developerPreference.value,
+    set(enabled: boolean) {
+      developerPreference.value = enabled
+      saveDeveloperMode(enabled)
+    },
+  })
   const canvasPreferences = shallowRef(loadCanvasPreferences())
   const autosave = shallowRef(loadAutosaveSettings())
   const busy = ref(false)
@@ -117,6 +132,34 @@ export function createEditorStore() {
   const color = ref('#e85d48')
   const lineStyle = ref<StyleReference>()
   const stationStyle = ref<StyleReference>()
+  // Numeric style IDs are local to one document; builtin favorites persist across sessions.
+  const STATION_FAVORITES_KEY = 'railx.stationStyleFavorites.v1'
+  function loadStationFavorites(): Set<StyleReference> {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STATION_FAVORITES_KEY) ?? '[]')
+      if (Array.isArray(raw)) {
+        return new Set(raw.filter((v): v is `builtin:${string}` => typeof v === 'string' && v.startsWith('builtin:')))
+      }
+    } catch { /* ignore */ }
+    return new Set()
+  }
+  function saveStationFavorites(favorites: ReadonlySet<StyleReference>) {
+    try {
+      const builtins = [...favorites].filter((v): v is `builtin:${string}` => typeof v === 'string' && v.startsWith('builtin:'))
+      localStorage.setItem(STATION_FAVORITES_KEY, JSON.stringify(builtins))
+    } catch { /* quota */ }
+  }
+  const stationFavorites = ref<Set<StyleReference>>(loadStationFavorites())
+  function toggleStationFavorite(reference: StyleReference, force?: boolean) {
+    const next = new Set(stationFavorites.value)
+    const enable = force ?? !next.has(reference)
+    if (enable) next.add(reference)
+    else next.delete(reference)
+    stationFavorites.value = next
+    saveStationFavorites(next)
+  }
+  const styleCatalogVersion = ref(0)
+  function invalidateStyleCatalog() { styleCatalogVersion.value++ }
   const corner = ref<number>()
   const snapEnabled = ref(true)
   const shape = ref('rectangle')
@@ -147,9 +190,9 @@ export function createEditorStore() {
   let historyAction: 'undo' | 'redo' | undefined
   let historyLabel = ''
   const styleTarget = shallowRef<ObjectRef>()
-  const newDrawingStationStyle = ref(0)
   const inline = shallowRef<InlineDraft | null>(null)
   const propertyTextPreview = shallowRef<TextPreview>()
+  const propertyLabelOffsetPreview = shallowRef<LabelOffsetPreview>()
   const pendingRecovery = shallowRef<RecoveryRecord | null>(null)
   const linkedName = ref('')
   const { locale } = useEditorI18n()
@@ -157,7 +200,9 @@ export function createEditorStore() {
   const screenDark = computed(() => resolvedTheme.value === 'dark')
   const name = computed(() => String(info.value?.metadata.name || t('未命名地图')))
   const bookmarks = computed(() => (info.value?.metadata.viewBookmarks ?? []) as ViewBookmark[])
-  const dirty = computed(() => !!info.value && info.value.revision !== savedRevision.value)
+  const stationHighlight = shallowRef<{cluster: boolean; ids: Set<number>}>()
+  const stationParams = stationParamBuffer()
+  const dirty = computed(() => !!info.value && (info.value.revision !== savedRevision.value || !!stationParams.draft.value))
   const editing = computed(() => mode.value !== 'browse')
   const primary = computed(() => selection.value.length === 1 ? selection.value[0] : undefined)
   const primaryObject = computed(() => info.value && primary.value ? map.value?.get(primary.value) : null)
@@ -348,6 +393,30 @@ export function createEditorStore() {
     })
   }
 
+  function connectStations(nodeIds: number[], kind = connectionType.value) {
+    return perform(async instance => {
+      const link = { nodeIds, mapLayerId: layer.value, connectionType: kind }
+      const commands: Command[] = []
+      for (const id of nodeIds) {
+        const target = { collection: 'nodes', id } as const
+        const node = instance.get(target)
+        if (!node?.station || isLocked(target)) {
+          setError(t('此节点已锁定，请先在属性中解锁'))
+          return
+        }
+        if (kind === 4 && node.separateCluster === true) {
+          commands.push({ op: 'put', collection: 'nodes', value: { ...node, separateCluster: false } })
+        }
+      }
+      if (!commands.length) return instance.create('interchanges', link)
+      // Explicitly reconnecting an independent station must restore it in the same undo step.
+      const id = instance.getInfo().nextId
+      commands.push({ op: 'put', collection: 'interchanges', value: { ...link, id } })
+      await instance.edit(commands)
+      return { id }
+    })
+  }
+
   function toggleNodeStation(target: ObjectRef) {
     if (target.collection !== 'nodes' || isLocked(target)) return
     return perform(async instance => {
@@ -368,13 +437,13 @@ export function createEditorStore() {
     if (insertion) {
       return editTool({
         op: 'insertPathVertex', path: insertion.path, after: insertion.after,
-        point: insertion.point, direction: insertion.direction, station, styleId: drawingStationStyle.value,
+        point: insertion.point, direction: insertion.direction, station, styleId: stationStyle.value,
       }).then(result => result?.[0])
     }
     return perform(async instance => {
       const node = await instance.create('nodes', {
         position: [...point], station, mapLayerId: layerId,
-        direction: 0, ...(station ? { name: '', secondaryName: '', stationStyleId: drawingStationStyle.value } : {}),
+        direction: 0, ...(station ? { name: '', secondaryName: '', stationStyleId: stationStyle.value } : {}),
       })
       return { collection: 'nodes' as const, id: node.id }
     })
@@ -410,8 +479,11 @@ export function createEditorStore() {
         ])
       })
     } else if (target?.collection === 'paths') {
+      if (isLocked(target)) return
       await editTool({ op: 'movePath', id: target.id, delta: shift })
     } else if (targets.length > 1) {
+      targets = targets.filter(item => !isLocked(item))
+      if (!targets.length) return
       const result = await editTool({ op: 'transform', targets, center: [0, 0], degrees: 0, delta: shift })
       if (result && bounds && region.value === bounds) region.value = map.value?.inspect({ op: 'selectionBounds', targets }) ?? null
     }
@@ -522,10 +594,19 @@ export function createEditorStore() {
     }
   }
 
+  let pendingSelectionAfterChange: ObjectRef[] | undefined
+
   function editTool(edit: EditorEdit, file?: Blob) {
     return perform(async instance => {
       historyLabel = edit.op
-      return instance.editWithTool(edit, file)
+      if (edit.op === 'mergeNodes') {
+        pendingSelectionAfterChange = [{ collection: 'nodes', id: edit.target }]
+      }
+      try {
+        return await instance.editWithTool(edit, file)
+      } finally {
+        pendingSelectionAfterChange = undefined
+      }
     })
   }
 
@@ -535,9 +616,18 @@ export function createEditorStore() {
     const document = generation.value
     const targets = selection.value.filter(target => !isLocked(target))
     if (!instance || !targets.length) return
+    for (const { collection, id } of targets) {
+      if (collection !== 'stationStyles') continue
+      const settings = instance.getRoot('settings')
+      if (settings.defaultStationStyleId === id || settings.defaultClusterStyleId === id ||
+          instance.inspect({ op: 'styleReferences', station: true, id }).length) {
+        setError(new Error(t('样式仍在使用，请先替换引用')))
+        return
+      }
+    }
     const result = await editTool({ op: 'deleteSelection', targets })
     if (!result || map.value !== instance || generation.value !== document || info.value?.revision === revision) return
-    select(instance.inspect({ op: 'existingTargets', targets: selection.value }))
+    region.value = null
   }
 
   function setDrawingGeometry(value: DrawingGeometryChoice) {
@@ -572,14 +662,9 @@ export function createEditorStore() {
     error.value = reason instanceof Error ? reason.message : String(reason)
   }
 
-  function applyLayout() {
-    document.documentElement.dataset.workspaceMode = mode.value
-    document.documentElement.dataset.editLayout = 'full'
-  }
-
   const showGrid = computed(() => editing.value && grid.value)
   const useNativePan = computed(() => !editing.value || tool.value === 'pan')
-  watch(mode, applyLayout, { immediate: true, flush: 'sync' })
+  watch(mode, value => { document.documentElement.dataset.workspaceMode = value }, { immediate: true, flush: 'sync' })
   watch([map, editing, showGrid, screenDark], ([instance, notes, grid, dark]) => {
     instance?.setEditorView(notes, grid, dark)
   }, { flush: 'sync' })
@@ -630,7 +715,6 @@ export function createEditorStore() {
     }
   })
   watch(snap, saveSnapSettings)
-  watch(developer, saveDeveloperMode)
   watch(autosave, settings => {
     saveAutosaveSettings(settings)
     scheduleRecovery()
@@ -697,6 +781,13 @@ export function createEditorStore() {
     if (id) await clearRecoverySnapshot(id).catch(setError)
   }
 
+  let operationDone: Promise<void> | undefined
+  async function flushStationParams() {
+    const document = generation.value
+    while (operationDone && stationParams.draft.value) await operationDone
+    if (generation.value !== document) return false
+    return stationParams.draft.value ? perform(async () => true, true) : true
+  }
   let performing = false
   let busyTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -704,20 +795,40 @@ export function createEditorStore() {
     const instance = map.value
     if (!instance || performing || busy.value || (loading.value || (!allowBrowse && !editing.value))) return
     performing = true
+    let finish!: () => void
+    operationDone = new Promise<void>(resolve => { finish = resolve })
     error.value = ''
     errorCode.value = ''
     busyTimer = setTimeout(() => { if (performing) busy.value = true }, 80)
-    try { return await run(instance) } catch (reason) { setError(reason) }
+    try {
+      if (stationParams.draft.value) {
+        try {
+          await stationParams.commit(instance)
+        } catch (reason) {
+          stationParams.clear()
+          throw reason
+        }
+      }
+      if (instance === map.value) return await run(instance)
+    } catch (reason) { setError(reason) }
     finally {
       clearTimeout(busyTimer)
       busyTimer = undefined
       performing = false
+      operationDone = undefined
+      finish()
       if (busy.value) busy.value = false
       historyLabel = ''
     }
   }
 
   function resetDocument() {
+    stationParams.clear()
+    clearStationSelectionCache(map.value ?? undefined)
+    clearStationThumbCache()
+    lockedCache.clear()
+    lockedCacheMap = null
+    lockedCacheRevision = undefined
     generation.value++
     autosaveStatus.value = ''
     isolatedLayer.value = undefined
@@ -725,6 +836,10 @@ export function createEditorStore() {
     brushSource.value = undefined
     lineStyle.value = undefined
     stationStyle.value = undefined
+    const nextFavorites = new Set<StyleReference>()
+    for (const key of stationFavorites.value) if (typeof key === 'string') nextFavorites.add(key)
+    stationFavorites.value = nextFavorites
+    invalidateStyleCatalog()
     placementIcon.value = undefined
     setDrawingGeometry('inherit')
     geometryParameters.value = {}
@@ -734,6 +849,7 @@ export function createEditorStore() {
     multiSelect.value = false
     inline.value = null
     propertyTextPreview.value = undefined
+    propertyLabelOffsetPreview.value = undefined
     tool.value = 'select'
     propertiesOpen.value = false
     history.value = []
@@ -786,6 +902,7 @@ export function createEditorStore() {
     const instance = map.value
     if (!instance || busy.value || loading.value || saving.value) return
     const loadGeneration = generation.value
+    if (stationParams.draft.value && !await flushStationParams()) return
     const filename = sanitizeFilename(name.value, 'railx')
     const id = backupId
     const current = () => map.value === instance && loadGeneration === generation.value
@@ -833,6 +950,9 @@ export function createEditorStore() {
     lifecycle?.abort()
     lifecycle = new AbortController()
     const { signal } = lifecycle
+    window.addEventListener('storage', event => {
+      if (event.key === DEV_KEY || event.key === null) developerPreference.value = loadDeveloperMode()
+    }, { signal })
     try {
       const instance = markRaw(await RailMap.create(host, {
         editable: true, historyLimit: canvasPreferences.value.historyLimit, background: true, prepareFileThreshold: 256 * 1024,
@@ -842,6 +962,7 @@ export function createEditorStore() {
       map.value = instance
       instance.on('load', next => {
         info.value = next
+        invalidateStyleCatalog()
         const currentView = instance.getView()
         view.value = currentView
         zoom.value = currentView.zoom
@@ -857,7 +978,12 @@ export function createEditorStore() {
         if (floating.value && !instance.get(floating.value.target)) {
           floating.value = undefined
         }
-        if (selection.value.length) {
+        if (pendingSelectionAfterChange) {
+          const nextSelection = pendingSelectionAfterChange
+          pendingSelectionAfterChange = undefined
+          const existing = instance.inspect({ op: 'existingTargets', targets: nextSelection })
+          select(existing, region.value)
+        } else if (selection.value.length) {
           const existing = instance.inspect({ op: 'existingTargets', targets: selection.value })
           if (existing.length !== selection.value.length) select(existing, region.value)
         }
@@ -865,7 +991,13 @@ export function createEditorStore() {
           isolatedPath.value = undefined
           void instance.setOverrides([])
         }
+        const prevCounts = info.value?.counts
         info.value = next
+        if (historyAction === 'undo' || historyAction === 'redo' ||
+            prevCounts?.pathStyles !== next.counts?.pathStyles ||
+            prevCounts?.stationStyles !== next.counts?.stationStyles) {
+          invalidateStyleCatalog()
+        }
         if (historyAction === 'undo') historyIndex.value = Math.max(0, historyIndex.value - 1)
         else if (historyAction === 'redo') {
           const restored = Math.min(history.value.length, historyIndex.value + 1)
@@ -911,24 +1043,22 @@ export function createEditorStore() {
     inline.value = null
     historyAction = 'undo'
     try { await instance.undo() } finally { historyAction = undefined }
-    if (selection.value.length) select(instance.inspect({ op: 'existingTargets', targets: selection.value }), region.value)
   })
   const redo = () => perform(async instance => {
     inline.value = null
     historyAction = 'redo'
     try { await instance.redo() } finally { historyAction = undefined }
-    if (selection.value.length) select(instance.inspect({ op: 'existingTargets', targets: selection.value }), region.value)
   })
 
   return {
-    map, info, view, zoom, cursorWorld, overlayDiagnostics, canvasPreferences, selection, selectionKeys, region, mode, tool, panel, propertiesOpen, snap, bookmarks, developer, autosave, autosaveStatus,
+    map, info, view, zoom, overlayDiagnostics, canvasPreferences, selection, selectionKeys, region, mode, tool, panel, propertiesOpen, snap, bookmarks, developer, autosave, autosaveStatus,
     setNavigating, onNavigating, setInteracting, isInteracting, setCursorReadout, onCursorReadout, commitInline,
     pickedInterval, workbenchPreview, multiSelect, pathSelectionMode, selectInterval, selectionMembers, toggleSelection, editPickedInterval,
     busy, saving, loading, loadStage, error, errorCode, generation, name, dirty, editing, primary, primaryObject, layers, activeLayerName, layer, isolatedLayer, isolatedPath, isolatedView, boxFilters,
-    grid, screenDark, canvasBackground, inline, propertyTextPreview, lineKind, lineControlPoint, geometry, drawingGeometry, previewDrawingGeometry, setDrawingGeometry, setDrawingGeometryParameter, color, lineStyle, stationStyle, drawingLineStyle, drawingStationStyle, creationCatalog, projectSettings, corner, snapEnabled, shape, shapeWidth, shapeHeight, shapeOpacity, filled, connectionType, connectionStart, brushSource, mediaPoint, placementIcon, placeLibraryIcon, imageAspectLocked, context, floating, adjustPath, finishDrawing, undoDrawingPoint, cancelDrawing,
-    drawingCount, minimumDrawingPoints, drawingLength, history, historyIndex, styleTarget, newDrawingStationStyle, pendingRecovery, linkedName,
+    grid, screenDark, canvasBackground, inline, propertyTextPreview, propertyLabelOffsetPreview, lineKind, lineControlPoint, geometry, drawingGeometry, previewDrawingGeometry, setDrawingGeometry, setDrawingGeometryParameter, color, lineStyle, stationStyle, stationFavorites, toggleStationFavorite, styleCatalogVersion, invalidateStyleCatalog, drawingLineStyle, drawingStationStyle, creationCatalog, projectSettings, corner, snapEnabled, shape, shapeWidth, shapeHeight, shapeOpacity, filled, connectionType, connectionStart, brushSource, mediaPoint, placementIcon, placeLibraryIcon, imageAspectLocked, context, floating, adjustPath, finishDrawing, undoDrawingPoint, cancelDrawing,
+    drawingCount, minimumDrawingPoints, drawingLength, history, historyIndex, styleTarget, pendingRecovery, linkedName,
     select, startInline, editInline, isLocked, hasEditableSelection, hasStackableSelection, setLocked, turnNode, toggleNodeStation, placeNode, usePlacementNode, nudgeSelection, fitMap, fitSelection, rotateSelection, locate, isolateLine, selectLineStations, addLineBadge, editTool, deleteSelected, setTool, setError, renameDocument, editBookmarks,
-    acceptRecovery, discardRecovery, restoreDamagedFile, perform, mount, destroy, open, newProject, save, undo, redo,
+    acceptRecovery, discardRecovery, restoreDamagedFile, stationHighlight, stationParams, flushStationParams, perform, connectStations, mount, destroy, open, newProject, save, undo, redo,
   }
 }
 

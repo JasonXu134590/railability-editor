@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { VlAccordion, VlBadge, VlButton, VlEmptyState, VlIconButton, VlInput, VlPanel, VlSelect } from '@valance-ui/vue'
-import type { Entity, JsonObject, ObjectRef } from '@railability/editor-sdk'
+import type { Entity, JsonObject, ObjectRef, RailMap } from '@railability/editor-sdk'
 import { sameObject, type EditorStore } from '@/core/editorStore'
 import { useConfirmation } from '@/core/confirmation'
 import { t } from '@/core/i18n'
@@ -22,20 +22,33 @@ const dragOverLayer = ref<number>()
 
 const movableSelectionCount = computed(() => selection.value.filter(item => item.collection !== 'mapLayers').length)
 const presets = computed(() => (info.value?.metadata.displayPresets as JsonObject[] | undefined) ?? [])
-const layerCounts = computed<Map<number, number>>(previous => {
-  if (!visible) return previous ?? new Map()
-  const instance = map.value
+const layerCounts = shallowRef(new Map<number, number>())
+
+function countLayers(instance: RailMap, ids: number[]) {
+  const raw = instance.inspect({ op: 'layerObjectCounts' })
   const counts = new Map<number, number>()
-  if (!instance || !info.value) return counts
-  const keys = ['paths:rail', 'paths:terrain', 'paths:auxiliary', 'nodes:stations', 'nodes:nodes', 'annotations:text', 'annotations:badges', 'annotations:images', 'interchanges']
-  for (const item of layers.value) {
-    const result = instance.inspect({ op: 'outlineCounts', text: '', layer: item.id })
-    let total = 0
-    for (const key of keys) total += result[key] ?? 0
-    counts.set(item.id, total)
-  }
+  for (const id of ids) counts.set(id, raw[String(id)] ?? 0)
   return counts
-})
+}
+
+watch([map, () => info.value?.revision, layers, () => visible, store.generation],
+  ([instance, revision, currentLayers, open, generation], previous, cleanup) => {
+    if (instance !== previous[0] || generation !== previous[4]) layerCounts.value = new Map()
+    if (!open || !instance || revision === undefined) return
+    const ids = currentLayers.map(layer => layer.id)
+    const counts = info.value?.counts
+    const size = counts ? Object.values(counts).reduce((total, n) => total + n, 0) : 0
+    if (size <= 2000 || !previous || previous[3] !== open || previous[4] !== generation) {
+      layerCounts.value = countLayers(instance, ids)
+      return
+    }
+    const timer = setTimeout(() => {
+      if (info.value?.revision === revision && store.generation.value === generation) {
+        layerCounts.value = countLayers(instance, ids)
+      }
+    }, 150)
+    cleanup(() => clearTimeout(timer))
+  }, { immediate: true })
 
 watch(store.generation, () => {
   selectedPreset.value = undefined

@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 import type { EditorVectorScene } from '@railability/editor-sdk'
 import { createPdfSession, type PrintLayout } from '../src/core/pdfExport'
 import { sanitizeFilename } from '../src/core/storage'
+import { stationParamBuffer } from '../src/core/stationParams'
+import type { RailMap } from '@railability/editor-sdk'
 
 test('bug regression: exported filenames handle Windows devices, controls and mixed case extensions', () => {
   expect(sanitizeFilename('NUL', 'railx')).toBe('_NUL.railx')
@@ -48,4 +50,47 @@ test('bug regression: a superseded PDF job never tears down the replacement work
       else Reflect.deleteProperty(globalThis, key)
     }
   }
+})
+
+test('station parameter batches preserve original targets, skip locks and retry failed writes', async () => {
+  const pending = stationParamBuffer()
+  const nodes = new Map([1, 2, 3].map(id => [id, { id, station: true, styleParams: {} }]))
+  const targets = [...nodes.keys()].map(id => ({ collection: 'nodes' as const, id }))
+  let fail = true
+  const map = {
+    getInfo: () => ({ revision: 1 }),
+    inspect: ({ ids, change }: { ids: number[]; change: { patch: object } }) =>
+      ids.filter(id => id !== 3).map(id => ({ value: { ...nodes.get(id), styleParams: { ...nodes.get(id)?.styleParams, ...change.patch } } })),
+    edit: async (commands: { value: { id: number; station: boolean; styleParams: object } }[]) => {
+      if (fail) throw new Error('failed')
+      for (const { value } of commands) nodes.set(value.id, value)
+    },
+  } as unknown as RailMap
+  pending.stage(map, 'A', targets.slice(0, 1), { padX: 24 })
+  pending.stage(map, 'ABC', targets, { padY: 8 })
+  await expect(pending.commit(map)).rejects.toThrow('failed')
+  expect(pending.draft.value).toBeDefined()
+  fail = false
+  await pending.commit(map)
+  expect(nodes.get(1)?.styleParams).toEqual({ padX: 24, padY: 8 })
+  expect(nodes.get(2)?.styleParams).toEqual({ padY: 8 })
+  expect(nodes.get(3)?.styleParams).toEqual({})
+  expect(pending.draft.value).toBeUndefined()
+  pending.stage(map, 'A', targets.slice(0, 1), { padX: 1 })
+  await pending.commit({ ...map } as RailMap)
+  expect(nodes.get(1)?.styleParams).toEqual({ padX: 24, padY: 8 })
+})
+
+test('station parameter drag reuses a 5000-station snapshot and Escape restores pending input', () => {
+  const pending = stationParamBuffer()
+  const map = {} as RailMap
+  const targets = Array.from({ length: 5000 }, (_, i) => ({ id: i + 1, collection: 'nodes' as const }))
+  pending.stage(map, 'batch', targets, { padY: 15 })
+  const previous = pending.draft.value
+  const cancel = pending.checkpoint()
+  for (let value = 0; value < 60; value++) pending.stage(map, 'batch', targets, { padX: value })
+  expect(pending.draft.value!.targets === previous!.targets).toBe(true)
+  expect(pending.draft.value!.patch).toEqual({ padX: 59, padY: 15 })
+  cancel()
+  expect(pending.draft.value!.patch).toEqual({ padY: 15 })
 })

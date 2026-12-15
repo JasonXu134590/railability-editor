@@ -80,7 +80,14 @@ function schedule(immediate = false) {
   if (immediate) { drawNow(); return }
   const counts = store.info.value?.counts
   const size = counts ? Object.values(counts).reduce((total, n) => total + n, 0) : 0
-  timer = setTimeout(drawNow, size > 2000 ? 300 : 120)
+  const delay = size > 2000 ? 800 : 120
+  timer = setTimeout(() => {
+    if (size > 2000 && typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => drawNow(), { timeout: 1000 })
+    } else {
+      drawNow()
+    }
+  }, delay)
 }
 
 watch([store.map, () => open], ([map, shown], _, cleanup) => {
