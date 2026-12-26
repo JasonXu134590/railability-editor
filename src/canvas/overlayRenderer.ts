@@ -1,6 +1,8 @@
 import type { Bounds, EditorEdit, ObjectRef, Point, RailMap, StyleReference } from '@railability/editor-sdk'
 import type { LabelOffsetPreview, TextPreview } from '@/core/editorStore'
 
+export const markerLabelFont = '600 11px system-ui, sans-serif'
+
 export interface OverlayStroke {
   points: Point[]
   offset?: Point
@@ -42,7 +44,7 @@ export interface OverlayFrame {
   stationDraft?: { nodes: { id: number; patch: unknown; name?: string; secondaryName?: string }[]; cluster: boolean }
   textPreview?: TextPreview
   drawing?: { paths: Point[][]; style?: StyleReference; color: string; stationStyle?: StyleReference;
-    stations: Float64Array; nextStation?: Point }
+    stations: Float64Array; stationMeta?: boolean }
 }
 
 export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointerOnly: boolean) => OverlayFrame, map: RailMap,
@@ -55,12 +57,16 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
   let width = 0
   let height = 0
   const initialStyle = getComputedStyle(document.documentElement)
+  canvas.style.visibility = ''
   let color = initialStyle.getPropertyValue('--accent-primary').trim() || '#2563eb'
   let surfaceColor = initialStyle.getPropertyValue('--bg-surface').trim() || '#ffffff'
   let elevatedColor = initialStyle.getPropertyValue('--bg-elevated').trim() || '#ffffff'
   let textColor = initialStyle.getPropertyValue('--text-primary').trim() || '#111827'
   let borderColor = initialStyle.getPropertyValue('--divider-strong').trim() || 'rgba(0, 0, 0, 0.16)'
   let guideColor = initialStyle.getPropertyValue('--accent-danger').trim() || '#e76852'
+  let warningColor = initialStyle.getPropertyValue('--accent-warning').trim() || '#d97706'
+  let infoColor = initialStyle.getPropertyValue('--accent-info').trim() || '#0284c7'
+  let successColor = initialStyle.getPropertyValue('--accent-success').trim() || '#16a34a'
   let visible = true
   let suspended = false
   let painted = false
@@ -69,8 +75,9 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
   let previousDebug = false
   let projection: readonly number[] = []
   let projectedPaths = new WeakMap<Point[], { path: Path2D; bounds: Bounds }>()
-  const drawingPaths = new Map<Point[], { native: NonNullable<ReturnType<RailMap['prepareEditorDrawingPath']>>; length: number }>()
-  const nextStation = new Float64Array(2)
+  const drawingPaths = new Map<Point[], NonNullable<ReturnType<RailMap['prepareEditorDrawingPath']>>>()
+  const nativeDrawingPaths: NonNullable<ReturnType<RailMap['prepareEditorDrawingPath']>>[] = []
+  let drawingPathCoords = new Float64Array(128)
   const dashPattern = [5, 4]
   const solidPattern: number[] = []
   const damageHistory: { bounds: Bounds; time: number }[] = []
@@ -84,7 +91,16 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
     const text = style.getPropertyValue('--text-primary').trim() || textColor
     const border = style.getPropertyValue('--divider-strong').trim() || borderColor
     const guide = style.getPropertyValue('--accent-danger').trim() || guideColor
-    if (guide !== guideColor) { guideColor = guide; invalidate() }
+    const warning = style.getPropertyValue('--accent-warning').trim() || warningColor
+    const info = style.getPropertyValue('--accent-info').trim() || infoColor
+    const success = style.getPropertyValue('--accent-success').trim() || successColor
+    if (guide !== guideColor || warning !== warningColor || info !== infoColor || success !== successColor) {
+      guideColor = guide
+      warningColor = warning
+      infoColor = info
+      successColor = success
+      invalidate()
+    }
     if (next !== color || surface !== surfaceColor || elevated !== elevatedColor || text !== textColor || border !== borderColor) {
       color = next
       surfaceColor = surface
@@ -109,39 +125,35 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
   function retainDrawingPaths(paths: readonly Point[][]) {
     for (const [points, path] of drawingPaths) {
       if (!paths.includes(points)) {
-        path.native.free()
+        path.free()
         drawingPaths.delete(points)
       }
     }
   }
 
   function paintDrawing(drawing: NonNullable<OverlayFrame['drawing']>) {
-    let dashStart = 0
-    for (const points of drawing.paths) {
-      let path = drawingPaths.get(points)
-      if (!path) {
-        const coords = new Float64Array(points.length * 2)
-        let length = 0
-        for (const [i, point] of points.entries()) {
-          coords.set(point, i * 2)
-          if (i) length += Math.hypot(point[0] - points[i - 1][0], point[1] - points[i - 1][1])
+    nativeDrawingPaths.length = 0
+    for (let p = 0; p < drawing.paths.length; p++) {
+      const points = drawing.paths[p]
+      let native = drawingPaths.get(points)
+      if (!native) {
+        const needed = points.length * 2
+        if (drawingPathCoords.length < needed) drawingPathCoords = new Float64Array(Math.max(needed, drawingPathCoords.length * 2))
+        for (let i = 0; i < points.length; i++) {
+          drawingPathCoords[i * 2] = points[i][0]
+          drawingPathCoords[i * 2 + 1] = points[i][1]
         }
-        const native = map.prepareEditorDrawingPath(coords)
+        native = map.prepareEditorDrawingPath(drawingPathCoords.subarray(0, needed))
         if (!native) continue
-        path = { native, length }
-        drawingPaths.set(points, path)
+        drawingPaths.set(points, native)
       }
-      context.lineDashOffset = -dashStart
-      map.drawEditorDrawingPath(context, path.native, drawing.style, drawing.color)
-      dashStart += path.length
+      nativeDrawingPaths.push(native)
     }
-    context.lineDashOffset = 0
-    if (drawing.stationStyle === undefined) return
-    if (drawing.stations.length) map.drawEditorDrawingStations(context, drawing.stations, drawing.stationStyle, drawing.color)
-    if (drawing.nextStation) {
-      nextStation.set(drawing.nextStation)
-      map.drawEditorDrawingStations(context, nextStation, drawing.stationStyle, drawing.color)
+    if (nativeDrawingPaths.length) {
+      map.drawEditorDrawingPaths(context, nativeDrawingPaths, drawing.style, drawing.color)
     }
+    if (drawing.stationStyle === undefined || !drawing.stations.length) return
+    map.drawEditorDrawingStations(context, drawing.stations, drawing.stationStyle, drawing.color, !!drawing.stationMeta)
   }
 
   function paint(pointerOnly: boolean) {
@@ -451,7 +463,7 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
         const lx = x + r + 5
         const ly = y - r - 2
         context.save()
-        context.font = '600 11px system-ui, sans-serif'
+        context.font = markerLabelFont
         context.lineWidth = 3
         context.strokeStyle = surfaceColor
         context.strokeText(marker.label, lx, ly)
@@ -521,10 +533,14 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
         for (const entry of damageHistory) {
           const alpha = Math.max(0, 1 - (now - entry.time) / 700)
           trace(entry.bounds)
-          context.fillStyle = `rgba(249, 115, 22, ${(0.16 * alpha).toFixed(3)})`
-          context.strokeStyle = `rgba(234, 88, 12, ${(0.9 * alpha).toFixed(3)})`
+          context.save()
+          context.fillStyle = warningColor
+          context.globalAlpha = 0.16 * alpha
           context.fill()
+          context.strokeStyle = warningColor
+          context.globalAlpha = 0.9 * alpha
           context.stroke()
+          context.restore()
         }
         if (damageHistory.length) invalidate()
       } else if (damageHistory.length) {
@@ -532,16 +548,16 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
         lastDamageKey = ''
       }
       if (debug.viewport) {
-        context.strokeStyle = '#0284c7'
+        context.strokeStyle = infoColor
         context.setLineDash(dashPattern)
         context.strokeRect(2, 2, width - 4, height - 4)
         if (stats?.sceneBounds) {
-          context.strokeStyle = '#16a34a'
+          context.strokeStyle = successColor
           trace(stats.sceneBounds)
           context.stroke()
         }
         if (debug.cursor) {
-          context.strokeStyle = '#d97706'
+          context.strokeStyle = warningColor
           context.beginPath()
           context.arc(...debug.cursor, debug.radius, 0, 2 * Math.PI)
           context.stroke()
@@ -579,6 +595,13 @@ export function createOverlayRenderer(canvas: HTMLCanvasElement, render: (pointe
         frame = 0
       } else invalidate()
     },
-    destroy() { retainDrawingPaths([]); observer.disconnect(); themeObserver.disconnect(); cancelAnimationFrame(frame) },
+    destroy() {
+      retainDrawingPaths([])
+      observer.disconnect()
+      themeObserver.disconnect()
+      cancelAnimationFrame(frame)
+      frame = 0
+      canvas.style.visibility = ''
+    },
   }
 }

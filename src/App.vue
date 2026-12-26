@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import {
-  VlAlert, VlBottomDock, VlButton, VlDivider, VlDockSheet, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlPushDrawer, VlSelect, VlStatusBar, VlToast, VlWorkbenchShell,
+  VlAlert, VlBottomDock, VlButton, VlCheckbox, VlDivider, VlDockSheet, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlPushDrawer, VlSelect, VlStatusBar, VlToast, VlWorkbenchShell,
   useBackHandler, useThemeMode, useToast,
-} from '@valance-ui/vue'
+} from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import type { Annotation, ObjectRef, Point } from '@railability/editor-sdk'
 import CanvasStage from '@/canvas/CanvasStage.vue'
@@ -29,17 +29,20 @@ import { hasModalDialog } from '@/core/modalFocus'
 import { canStackObject, objectLabel, toolHints, toolItems } from '@/core/labels'
 import { lineNodes } from '@/core/lineNodes'
 import { useObjectClipboard } from '@/core/objectClipboard'
+import { community } from '@/core/community'
 import { pickLinkedFile, pickSaveFile, type ConflictChoice, type LocalHandle } from '@/core/localDocument'
 import { usePanelLayout, type DockSide, type LayoutPanel, type PanelDock } from '@/core/panelLayout'
 import { downloadBlob, loadPanelWidths, sanitizeFilename, savePanelWidths, type RecoveryRecord } from '@/core/storage'
 import { embeddedStyleStoreUrl, externalStyleStore } from '@/core/styleStore'
 
 const AboutDialog = defineAsyncComponent(() => import('@/components/dialogs/AboutDialog.vue'))
+const CommunityPublishDialog = defineAsyncComponent(() => import('@/components/dialogs/CommunityPublishDialog.vue'))
 const NumberingDialog = defineAsyncComponent(() => import('@/components/dialogs/NumberingDialog.vue'))
 const PartialProjectDialog = defineAsyncComponent(() => import('@/components/dialogs/PartialProjectDialog.vue'))
 const PrintDialog = defineAsyncComponent(() => import('@/components/dialogs/PrintDialog.vue'))
 const RecoveryDialog = defineAsyncComponent(() => import('@/components/dialogs/RecoveryDialog.vue'))
 const StyleEditorPanel = defineAsyncComponent(() => import('@/components/StyleEditorPanel.vue'))
+const AiPanel = defineAsyncComponent(() => import('@/components/ai/AiPanel.vue'))
 const StylePackageDialog = defineAsyncComponent(() => import('@/components/dialogs/StylePackageDialog.vue'))
 const StyleStoreDialog = defineAsyncComponent(() => import('@/components/dialogs/StyleStoreDialog.vue'))
 
@@ -56,6 +59,28 @@ const mediaFile = ref<HTMLInputElement>()
 const svgIconFile = ref<HTMLInputElement>()
 let svgIconRequest: { replace?: number; generation: number; revision?: number } | undefined
 const about = ref(false)
+const publishDialog = ref(false)
+const remixConfirmOpen = ref(false)
+const remixTitle = ref('')
+const remixAgreed = ref(false)
+
+function openRemixConfirm() {
+  const src = store.remixSource.value
+  if (!src) return
+  const base = store.name.value.replace(/\.railx$/i, '').trim()
+  const raw = base && base !== src.title ? base : `${src.title} 改编`
+  remixTitle.value = Array.from(raw).slice(0, 20).join('')
+  remixAgreed.value = false
+  remixConfirmOpen.value = true
+}
+
+async function confirmRemixSave() {
+  if (!remixAgreed.value || !remixTitle.value.trim() || saving.value) return
+  await store.save({ remixTitle: remixTitle.value.trim() })
+  if (!store.remixSource.value) {
+    remixConfirmOpen.value = false
+  }
+}
 const aboutTab = ref<'settings' | 'log' | 'license'>('settings')
 const help = ref(false)
 const guideOpen = ref(false)
@@ -104,6 +129,7 @@ const workspace = ref<HTMLElement>()
 // Mount on demand and retain panel and dialog state for the session.
 const afterOpen = (open: () => boolean) => computed<boolean>(opened => opened || open())
 const mountStyles = afterOpen(() => editing.value && panel.value === 'styles')
+const mountAi = afterOpen(() => editing.value && panel.value === 'ai')
 const mountAbout = afterOpen(() => about.value)
 const mountNumbering = afterOpen(() => numbering.value)
 const mountPartial = afterOpen(() => partial.value !== null)
@@ -194,8 +220,7 @@ useBackHandler(computed(() => mobile.value && (drawerOpen.value || inspectorVisi
   else drawerOpen.value = false
 }, 150)
 const desktopContentOpen = ref(panel.value === 'content')
-const contentVisible = computed(() => editing.value && (mobile.value ? panel.value === 'content' : desktopContentOpen.value))
-const auxiliaryVisible = computed(() => editing.value && (panel.value === 'layers' || panel.value === 'toolbox'))
+const auxiliaryVisible = computed(() => editing.value && (panel.value === 'layers' || panel.value === 'toolbox' || panel.value === 'ai'))
 const layoutEnabled = computed(() => !mobile.value && editing.value)
 const compactDocks = window.matchMedia('(max-width: 1120px)')
 const sharedDock = ref(compactDocks.matches)
@@ -213,7 +238,12 @@ const contentDock = computed(() => {
   const side = layout.value.content.dock
   return side === 'float' ? side : (sharedSide.value ?? side)
 })
-const auxiliaryDock = computed(() => sharedSide.value ?? 'left')
+const auxiliaryDock = computed(() => panel.value === 'ai' ? 'left' : sharedSide.value ?? 'left')
+// Keep the user's content preference intact while the assistant occupies its dock.
+const aiReplacesContent = computed(() => panel.value === 'ai' && layout.value.content.dock === 'left')
+const contentVisible = computed(() => editing.value && (mobile.value
+  ? panel.value === 'content'
+  : desktopContentOpen.value && !aiReplacesContent.value))
 const contentFloating = computed(() => !mobile.value && (contentDock.value === 'float' || moving.value === 'content'))
 const inspectorFloating = computed(() => !mobile.value && (inspectorDock.value === 'float' || moving.value === 'inspector'))
 const sideContent = (side: DockSide) => contentVisible.value && contentDock.value === side
@@ -233,7 +263,7 @@ function panelPointer(event: PointerEvent, kind: LayoutPanel, placement: PanelDo
 function rememberWindow(kind: LayoutPanel, element: unknown) {
   windows[kind] = element instanceof HTMLElement ? element : undefined
 }
-const panelOrder: readonly Panel[] = ['content', 'layers', 'styles', 'toolbox']
+const panelOrder: readonly Panel[] = ['content', 'layers', 'styles', 'toolbox', 'ai']
 const panelDirection = ref<'next' | 'prev'>('next')
 const panelTransition = computed(() => mobile.value ? 'vl-fade' : 'vl-slide-fade-h-' + panelDirection.value)
 const dockItems = computed(() => [
@@ -243,6 +273,7 @@ const dockItems = computed(() => [
   { id: 'layers', label: t('图层'), icon: 'rail-layers' },
   { id: 'styles', label: t('样式'), icon: 'rail-styles' },
   { id: 'toolbox', label: t('工具箱'), icon: 'rail-toolbox' },
+  { id: 'ai', label: t('AI 助手'), icon: 'rail-ai' },
 ])
 const basemaps = computed(() => basemapDialog.value && info.value && map.value ? map.value.inspect({
   op: 'outline', collection: 'annotations', kind: 'basemaps', offset: 0, limit: 200, text: '',
@@ -254,11 +285,11 @@ const commandItems = computed(() => ([
   ['export-png', '导出 PNG'], ['export-svg', '导出 SVG'], ['print', '印刷排版 / PDF'],
   ['preferences', '偏好设置'], ['about', '关于'], ['help', '帮助'],
   ...(editing.value ? [
-    ['new', '新建地图'], ['save', '保存 RAILX', 'Ctrl / ⌘ + S'],
+    ['new', '新建地图'], ['save', community ? '保存到社区' : '保存 RAILX', 'Ctrl / ⌘ + S'],
     ['undo', '撤销', 'Ctrl / ⌘ + Z'], ['redo', '重做', 'Ctrl / ⌘ + Shift + Z'],
     ['delete', '删除所选对象', 'Delete'], ['select-all', '选择全部可见对象', 'Ctrl / ⌘ + A'],
     ['copy-objects', '复制对象', 'Ctrl / ⌘ + C'], ['paste-objects', '粘贴对象', 'Ctrl / ⌘ + V'], ['paste-in-place', '原位粘贴'],
-    ['duplicate', '复制所选内容', 'Ctrl / ⌘ + D'], ['duplicate-here', '原位复制', 'Ctrl / ⌘ + Shift + D'], ['properties', '属性'], ['content', '内容'], ['layers', '图层与方案'], ['styles', '样式'], ['toolbox', '工具箱'],
+    ['duplicate', '复制所选内容', 'Ctrl / ⌘ + D'], ['duplicate-here', '原位复制', 'Ctrl / ⌘ + Shift + D'], ['properties', '属性'], ['content', '内容'], ['layers', '图层与方案'], ['styles', '样式'], ['toolbox', '工具箱'], ['ai', 'AI 助手'],
     ['manage-basemap', '底图管理'], ['add-basemap', '添加底图'], ['merge', '导入合并'], ['extract', '局部提取'],
     ['export-selection', '导出所选对象'], ['export-region', '导出框选区域'], ['number-line', '整线编号'],
     ['split-line', '拆分线路'], ['merge-lines', '合并线路'], ['reverse-line', '反转线路'],
@@ -266,7 +297,7 @@ const commandItems = computed(() => ([
     ['combine', '组合所选对象'], ['uncombine', '拆分组合'],
     ['stack-up', '上移', 'Ctrl / ⌘ + ]'], ['stack-down', '下移', 'Ctrl / ⌘ + ['],
     ['stack-top', '置顶', 'Ctrl / ⌘ + Shift + ]'], ['stack-bottom', '置底', 'Ctrl / ⌘ + Shift + ['],
-    ['fit-selection', '缩放到所选对象'], ['toolbox:align', '对齐与分布'], ['toolbox:labels', '站名排版'],
+    ['fit-selection', '缩放到所选对象'], ['toolbox:align', '对齐与分布'],
     ['toolbox:replace', '查找替换', 'Ctrl / ⌘ + H'], ['toolbox:names', '随机地名'], ['toolbox:pinyin', '批量拼音'],
     ['toolbox:worksheet', '站序工作表'], ['toolbox:spacing', '等距整理'], ['toolbox:geometry', '区间走线'],
     ['toolbox:mileage', '里程与票价'], ['toolbox:routes', '路线查询'], ['toolbox:audit', '项目检查'], ['toolbox:history', '操作历史'],
@@ -312,7 +343,7 @@ function showDock(id: string) {
     else { panel.value = null; drawerOpen.value = true }
     return
   }
-  if (id === 'content' || id === 'layers' || id === 'styles' || id === 'toolbox') {
+  if (id === 'content' || id === 'layers' || id === 'styles' || id === 'toolbox' || id === 'ai') {
     if (drawerOpen.value && panel.value === id) drawerOpen.value = false
     else { panel.value = id; drawerOpen.value = true }
   }
@@ -391,7 +422,14 @@ async function action(id: string, point?: Point) {
     return
   }
   switch (id) {
-    case 'save': await store.save({ conflict: resolveFileConflict }); break
+    case 'save':
+      if (community && store.remixSource.value && !store.cloudSave.value) {
+        openRemixConfirm()
+      } else {
+        await store.save({ conflict: resolveFileConflict })
+      }
+      break
+    case 'publish': if (store.cloudSave.value) publishDialog.value = true; break
     case 'save-linked': await saveLinked(); break
     case 'new': if (await canReplaceDocument()) await store.newProject(); break
     case 'undo':
@@ -447,16 +485,17 @@ async function action(id: string, point?: Point) {
     case 'toolbox:geometry':
     case 'toolbox:worksheet':
     case 'toolbox:align':
-    case 'toolbox:labels':
     case 'toolbox:names':
     case 'toolbox:pinyin':
     case 'toolbox:mileage':
     case 'toolbox:audit':
-    case 'toolbox:history':
+    case 'toolbox:history': {
+      const targetTool = id.slice(8) as Parameters<NonNullable<typeof toolboxPanel.value>['switchTool']>[0]
+      if (toolboxPanel.value && !await toolboxPanel.value.switchTool(targetTool)) break
       panel.value = 'toolbox'
       if (mobile.value) { propertiesOpen.value = false; drawerOpen.value = true }
-      toolboxPanel.value?.openTool(id.slice(8) as Parameters<NonNullable<typeof toolboxPanel.value>['openTool']>[0])
       break
+    }
     case 'make-cluster': {
       const stationIds = selection.value
         .filter(item => item.collection === 'nodes' && map.value?.get(item)?.station === true)
@@ -473,10 +512,14 @@ async function action(id: string, point?: Point) {
     case 'layers':
     case 'toolbox':
     case 'styles':
+    case 'ai':
       if (id === 'styles') store.styleTarget.value = undefined
       if (mobile.value) showDock(id)
       else if (id === 'content') {
-        desktopContentOpen.value = !desktopContentOpen.value
+        if (aiReplacesContent.value) {
+          panel.value = null
+          desktopContentOpen.value = true
+        } else desktopContentOpen.value = !desktopContentOpen.value
         if (desktopContentOpen.value) front.value = 'content'
       }
       else panel.value = panel.value === id ? null : id
@@ -557,7 +600,9 @@ async function action(id: string, point?: Point) {
 }
 
 async function routeEndpoint(side: 'start' | 'end', id: number) {
-  await action('toolbox:routes')
+  if (toolboxPanel.value && !await toolboxPanel.value.switchTool('routes')) return
+  panel.value = 'toolbox'
+  if (mobile.value) { propertiesOpen.value = false; drawerOpen.value = true }
   toolboxPanel.value?.setRouteEndpoint(side, id)
 }
 
@@ -700,7 +745,12 @@ async function openConverted(picked: File) {
 async function openSelectedFile(picked: File, handle?: LocalHandle) {
   if (busy.value || loading.value || saving.value) return
   const current = documentIsCurrent()
-  const external = await isConvertibleMap(picked)
+  let external: boolean
+  try { external = await isConvertibleMap(picked) }
+  catch (reason) {
+    if (current()) store.setError(reason)
+    return
+  }
   if (!current()) return
   if (!external) { await openDocument(picked, handle); return }
   if (converterUrl) converter.value = { url: converterUrl, input: picked }
@@ -903,6 +953,10 @@ function closeStylePackageDialog() {
 function shortcuts(event: KeyboardEvent) {
   if (loading.value || event.defaultPrevented || event.isComposing || hasModalDialog()) return
   const key = event.key.toLowerCase()
+  if (event.repeat && (key === 'escape' || key === 'delete' || key === 'backspace') && !textTarget(event)) {
+    event.preventDefault()
+    return
+  }
   const typing = textTarget(event)
   if (converter.value || styleStoreUrl.value || confirmation.value || fileConflict.value || editDialog.value || about.value || help.value || guideOpen.value || numbering.value || partial.value || exportOperation.value || stylePackageOperation.value || basemapDialog.value || recoveryOpen.value || pendingRecovery.value) return
   if (palette.value) {
@@ -1128,6 +1182,10 @@ onBeforeUnmount(() => {
           <ToolboxPanel ref="toolboxPanel" v-show="panel === 'toolbox'" :inert="panel !== 'toolbox'"
             :store="store" :visible="auxiliaryVisible && panel === 'toolbox'" @close="closePanel('toolbox')" @focus-map="drawerOpen = false" />
         </Transition>
+        <Transition :name="panelTransition">
+          <AiPanel v-if="mountAi" v-show="panel === 'ai'" :inert="panel !== 'ai'"
+            :store="store" :visible="auxiliaryVisible && panel === 'ai'" @close="closePanel('ai')" />
+        </Transition>
       </div>
     </Teleport>
     <StyleEditorPanel v-if="mountStyles" ref="stylePanel" :store="store" :visible="editing && panel === 'styles'" @close="closePanel('styles')"
@@ -1153,6 +1211,31 @@ onBeforeUnmount(() => {
     <input ref="svgIconFile" data-testid="svg-icon-upload" type="file" accept=".svg,image/svg+xml" hidden @change="openSvgIcon">
     <CommandPalette v-model="palette" :store="store" :actions="commandItems" @action="action" />
     <AboutDialog v-if="mountAbout" v-model="about" :store="store" :initial-tab="aboutTab" />
+    <CommunityPublishDialog v-if="community" v-model="publishDialog" :store="store" />
+    <EditorDialog
+      v-if="community && store.remixSource.value"
+      :open="remixConfirmOpen"
+      :title="t('确认保存为改编作品')"
+      :description="`${t('改编自')} #${store.remixSource.value.id} · ${store.remixSource.value.title}`"
+      width="480px"
+      @close="remixConfirmOpen = false"
+    >
+      <div class="field-stack">
+        <VlAlert tone="info">
+          {{ t('改编的目的是在原作品基础上继续创作发展，请勿直接搬运或抄袭。保存后将在「我的作品」中创建新草稿并自动标注改编来源。') }}
+        </VlAlert>
+        <p v-if="store.remixSource.value.terms" class="inline-hint" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ store.remixSource.value.terms }}</p>
+        <VlInput v-model="remixTitle" :label="t('改编作品名称')" :hint="t('最多 20 字')" :maxlength="20" :disabled="saving" />
+        <VlCheckbox v-model="remixAgreed" :label="t('我已做出实质性改编，并尊重原作者署名')" :disabled="saving" />
+        <VlAlert v-if="store.error.value" tone="danger" role="alert">{{ store.error.value }}</VlAlert>
+      </div>
+      <template #footer>
+        <VlButton :disabled="saving" @click="remixConfirmOpen = false">{{ t('取消') }}</VlButton>
+        <VlButton variant="primary" :loading="saving" :disabled="saving || !remixAgreed || !remixTitle.trim()" @click="confirmRemixSave">
+          {{ t('确认保存改编') }}
+        </VlButton>
+      </template>
+    </EditorDialog>
     <HelpDialog v-model="help" @guide="guideOpen = true" />
     <EditorGuide v-model="guideOpen" v-model:practicing="guidePractice" :mobile="mobile" />
     <NumberingDialog v-if="mountNumbering" v-model="numbering" :store="store" />

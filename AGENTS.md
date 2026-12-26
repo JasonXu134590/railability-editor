@@ -6,7 +6,7 @@
 
 ## 1. 技术栈与架构边界
 
-- **技术栈**：Vue 3（`<script setup lang="ts">`）+ TypeScript + Vite 6 + ValanceUI（`@valance-ui/vue`，位于 `vendor/valance-ui-vue`）+ `@railability/editor-sdk`（由 `Railability-Core` 生成，通过 npm 安装）。
+- **技术栈**：Vue 3（`<script setup lang="ts">`）+ TypeScript + Vite 6 + ValanceUI（`@mizauka/valance-ui-vue`，通过 npm 安装 alpha 版）+ `@railability/editor-sdk`（由 `Railability-Core` 生成，通过 npm 安装）。
 - **职责分离**：
   - 文档模型（`railx.project` v4 / `RAILX/4`）、命令事务、撤销/重做、几何计算、命中测试、吸附求解、地图渲染由 `Railability-Core` SDK 负责。
   - 编辑器侧（`src/core/`、`src/canvas/`、`src/components/`）负责状态编排、交互手势、覆盖层反馈、面板工作流、本地恢复与导出任务。
@@ -23,7 +23,7 @@
 
 ## 2. UI 设计与 ValanceUI 规范
 
-- **优先使用 ValanceUI 组件**：所有新增或修改的界面控件必须遵循 ValanceUI 规范，优先使用 `@valance-ui/vue` 提供的组件，避免手写原生 `<button>`、`<select>`、`<input>`、自定义弹窗、徽标或快捷键标签：
+- **优先使用 ValanceUI 组件**：所有新增或修改的界面控件必须遵循 ValanceUI 规范，优先使用 `@mizauka/valance-ui-vue` 提供的组件，避免手写原生 `<button>`、`<select>`、`<input>`、自定义弹窗、徽标或快捷键标签：
   - 基础与操作：`VlButton`、`VlIconButton`、`VlBadge`、`VlTag`、`VlDivider`、`VlKbd`、`VlIcon`
   - 表单：`VlInput`、`VlTextarea`、`VlSelect`、`VlSwitch`、`VlCheckbox`、`VlRadioGroup`、`VlSlider`、`VlStepper`、`VlSegmentedControl`、`VlPalettePicker`
   - 布局与导航：`VlWorkbenchShell`、`VlTitleBar`、`VlStatusBar`、`VlPanel`、`VlAccordion`、`VlScrollArea`、`VlSplitPane`、`VlPushDrawer`、`VlBottomDock`、`VlPagination`

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, shallowRef, watch } from 'vue'
-import { VlAlert, VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlProgress } from '@valance-ui/vue'
+import { VlAlert, VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlProgress } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { confirmationKey } from '@/core/confirmation'
 import { t, useEditorI18n } from '@/core/i18n'

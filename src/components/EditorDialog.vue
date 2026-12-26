@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlDialog, VlScrollArea } from '@valance-ui/vue'
+import { VlDialog, VlScrollArea } from '@mizauka/valance-ui-vue'
 
 defineOptions({ inheritAttrs: false })
 const props = withDefaults(defineProps<{

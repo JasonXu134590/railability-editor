@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlButton } from '@valance-ui/vue'
+import { VlButton } from '@mizauka/valance-ui-vue'
 import type { EditorStore } from '@/core/editorStore'
 import { t } from '@/core/i18n'
 

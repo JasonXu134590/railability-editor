@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { VlAlert, VlButton, VlEmptyState, VlInput, VlPagination, VlScrollArea } from '@valance-ui/vue'
+import { VlAlert, VlButton, VlEmptyState, VlInput, VlPagination, VlScrollArea } from '@mizauka/valance-ui-vue'
 import type { JsonObject } from '@railability/editor-sdk'
 import EditorDialog from '@/components/EditorDialog.vue'
 import type { EditorStore } from '@/core/editorStore'

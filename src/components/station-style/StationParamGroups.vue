@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlDivider, VlSwitch } from '@valance-ui/vue'
+import { VlDivider, VlSwitch } from '@mizauka/valance-ui-vue'
 import { computed } from 'vue'
 import type { EditorStore } from '@/core/editorStore'
 import type { useStationAppearance } from '@/composables/useStationAppearance'

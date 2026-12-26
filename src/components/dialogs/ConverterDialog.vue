@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { VlAlert, VlButton, VlProgress } from '@valance-ui/vue'
+import { VlAlert, VlButton, VlProgress } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { convertedFile, externalConverter } from '@/core/converter'
 import { t } from '@/core/i18n'

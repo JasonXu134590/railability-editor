@@ -1,6 +1,6 @@
 {
   "name": "railability-editor-next",
-  "version": "1.1.1",
+  "version": "1.1.6",
   "private": true,
   "license": "CC-BY-NC-SA-4.0",
   "type": "module",
@@ -11,12 +11,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
+    "test:ai-benchmark": "playwright test -c playwright.ai.config.ts --workers=3",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@railability/editor-sdk": "0.6.2",
-    "@railability/sdk": "0.6.2",
-    "@valance-ui/vue": "file:./vendor/valance-ui-vue",
+    "@jitl/quickjs-singlefile-browser-release-sync": "^0.32.0",
+    "@railability/editor-sdk": "0.6.3",
+    "@railability/sdk": "0.6.3",
+    "@mizauka/valance-ui-vue": "alpha",
+    "quickjs-emscripten-core": "^0.32.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {

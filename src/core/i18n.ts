@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue'
 import type { Locale } from '@railability/editor-sdk'
-import { configureLocale, useLocale } from '@valance-ui/vue'
+import { configureLocale, useLocale } from '@mizauka/valance-ui-vue'
 
 type LanguagePreference = 'auto' | Locale
 
@@ -15,7 +15,7 @@ const languageChangeNotices: Record<Locale, string> = {
 }
 
 function detectLocale(): Locale {
-  for (const raw of navigator.languages || [navigator.language]) {
+  for (const raw of navigator.languages?.length ? navigator.languages : [navigator.language]) {
     const [code, ...subtags] = raw.toLowerCase().split(/[-_]/)
     if (code === 'zh') {
       const [script] = subtags

@@ -7,6 +7,8 @@ const clipboardLimit = 32 * 1024 * 1024
 
 function decode(text: string): JsonObject | undefined {
   if (text.length > clipboardLimit || !text.includes('railx.clipboard')) return
+  // UTF-8 can take up to three bytes per UTF-16 code unit.
+  if (text.length > clipboardLimit / 3 && new Blob([text]).size > clipboardLimit) return
   try {
     const payload: JsonObject = JSON.parse(text)
     if (payload.schema === 'railx.clipboard' && payload.version === 1 && payload.project) return payload

@@ -21,7 +21,7 @@ export function licenses(root: string): Plugin {
     const [notices, sdkLicense, vueLicense, fontLicense, sdkPackage, vuePackage, valancePackage] = await Promise.all([
       text(resolve(sdk, 'THIRD-PARTY-LICENSES.txt')), text(resolve(sdk, 'LICENSE')),
       text('node_modules/vue/LICENSE'), text('vendor/pdf-font/LICENSE.txt'),
-      text(sdkPackagePath), text('node_modules/vue/package.json'), text('node_modules/@valance-ui/vue/package.json'),
+      text(sdkPackagePath), text('node_modules/vue/package.json'), text('node_modules/@mizauka/valance-ui-vue/package.json'),
     ])
     const version = (manifest: string) => String(JSON.parse(manifest).version)
     const sections: string[] = []
@@ -40,7 +40,7 @@ export function licenses(root: string): Plugin {
     components.push({ name: 'Vue', version: vueVersion, license: 'MIT', range: append(vueLicense) })
     const valance = JSON.parse(valancePackage) as {version: string; license?: string}
     append('Valance UI ' + valance.version + ' — ' + (valance.license || 'License metadata pending'))
-    const valanceRange = valance.license ? append(await text('node_modules/@valance-ui/vue/LICENSE')) : undefined
+    const valanceRange = valance.license ? append(await text('node_modules/@mizauka/valance-ui-vue/LICENSE')) : undefined
     components.push({ name: 'Valance UI', version: valance.version, license: valance.license, range: valanceRange })
     const sdkVersion = version(sdkPackage)
     append('Railability Editor SDK ' + sdkVersion)

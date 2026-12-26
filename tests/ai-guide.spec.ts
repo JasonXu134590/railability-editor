@@ -1,0 +1,126 @@
+import { test, expect, type Page } from '@playwright/test'
+
+async function openAssistant(page: Page) {
+  await page.goto('/')
+  await expect(page.locator('.stage-bottom-bar')).toBeVisible()
+  await expect(page.getByTestId('ai-guide')).toHaveCount(0)
+  const toggle = page.locator('[data-guide="ai"]')
+  await expect(page.locator('[data-editor-tool]').first()).toBeEnabled()
+  await expect(async () => {
+    if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click()
+    await expect(page.getByTestId('ai-panel')).toBeVisible({ timeout: 1200 })
+  }).toPass({ timeout: 6000 })
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('railx.tutorialSeen', '1')
+    localStorage.setItem('railx.experimental.aiAssistant', '0')
+    localStorage.setItem('railx.developerMode', '0')
+  })
+})
+
+test('AI guide opens once, carries a platform into settings and can be replayed', async ({page}) => {
+  await openAssistant(page)
+  const guide = page.getByTestId('ai-guide')
+  const next = page.getByTestId('ai-guide-next')
+  await expect(guide).toContainText('获取 API Key')
+  await page.getByTestId('ai-guide-provider').locator('.vl-select-trigger').click()
+  await page.getByRole('option', { name: 'Kimi' }).click()
+  await expect(guide.getByRole('link')).toHaveAttribute('href', 'https://platform.kimi.com/console/api-keys')
+  await next.click()
+  await expect(page.getByTestId('ai-base-url').locator('input')).toHaveValue('https://api.moonshot.cn/v1')
+  await expect(page.getByTestId('ai-model').locator('input')).toHaveValue('kimi-k3')
+  await expect(page.getByTestId('ai-api-key').locator('input')).toHaveValue('')
+  await page.getByRole('button', { name: '上一步' }).click()
+  await expect(guide).toContainText('Kimi')
+  await next.click()
+  await page.route('https://api.moonshot.cn/v1/chat/completions', route => route.fulfill({
+    json: { choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] },
+  }))
+  await page.getByTestId('ai-api-key').locator('input').fill('mock-key')
+  await page.getByTestId('ai-test-btn').click()
+  await expect(page.getByTestId('ai-test-result')).toContainText('连接成功')
+  await page.getByTestId('ai-save-config-btn').click()
+  await expect(guide).toContainText('怎样描述绘图要求')
+  await expect(guide).toContainText('引用选区')
+  await next.click()
+  await expect(guide).toContainText('手绘草图')
+  await page.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(guide).not.toBeVisible()
+  await openAssistant(page)
+  await expect(page.getByTestId('ai-panel')).toContainText('kimi-k3')
+  await expect(guide).not.toBeVisible()
+  await page.getByTestId('ai-open-guide').click()
+  await expect(guide).toContainText('获取 API Key')
+  await page.getByTestId('ai-guide-examples').click()
+  await expect(guide).toContainText('怎样描述绘图要求')
+  await page.getByRole('button', { name: '上一步' }).click()
+  await expect(guide).toContainText('获取 API Key')
+  await page.keyboard.press('Escape')
+  await expect(guide).not.toBeVisible()
+})
+
+test('changing providers in the guide leaves the saved key behind', async ({page}) => {
+  await page.addInitScript(() => localStorage.setItem('railx.ai.config.v1', JSON.stringify({
+    id: 'openai', apiKey: 'mock-key', model: 'gpt-4.1-mini', baseUrl: 'https://api.openai.com/v1',
+  })))
+  await openAssistant(page)
+  const next = page.getByTestId('ai-guide-next')
+  await page.getByTestId('ai-guide-provider').locator('.vl-select-trigger').click()
+  await page.getByRole('option', { name: 'DeepSeek' }).click()
+  await next.click()
+  await expect(page.getByTestId('ai-api-key').locator('input')).toHaveValue('')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('railx.ai.config.v1')!).apiKey)).toBe('mock-key')
+})
+
+test.describe('mobile', () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true })
+  test('AI dock and guide fit narrow screens', async ({page}) => {
+    await page.goto('/')
+    await expect(page.locator('.stage-bottom-bar')).toBeVisible()
+    await page.locator('.editor-mobile-dock').getByRole('button', { name: 'AI 助手' }).tap()
+    const guide = page.getByTestId('ai-guide')
+    await expect(guide).toBeVisible()
+    await page.getByTestId('ai-guide-next').tap()
+    await expect(page.getByTestId('ai-test-btn')).toBeInViewport()
+    await page.getByRole('button', { name: '上一步' }).tap()
+    await page.getByTestId('ai-guide-examples').tap()
+    await expect(guide).toContainText('怎样描述绘图要求')
+    expect(await guide.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await page.getByTestId('ai-guide-next').tap()
+    await expect(guide).toContainText('手绘草图')
+    await page.getByRole('button', { name: '完成', exact: true }).tap()
+    await expect(guide).not.toBeVisible()
+    await expect(page.getByTestId('ai-panel')).toBeVisible()
+  })
+})
+
+test('AI fills the left dock and restores the previous content state', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('railx.ai.guideSeen.v1', '1'))
+  await openAssistant(page)
+  const ai = page.getByTestId('ai-panel')
+  const toggle = page.locator('[data-guide="ai"]')
+  const content = page.locator('.content-panel')
+  const contentToggle = page.locator('[data-guide="content"]')
+  await expect(content).toBeHidden()
+  await expect(contentToggle).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(() => ai.evaluate(el => {
+    const column = el.closest('.panel-column')!
+    return column.clientHeight - el.clientHeight
+  })).toBeLessThanOrEqual(3)
+  await ai.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(content).toBeVisible()
+  await toggle.click()
+  await expect(content).toBeHidden()
+  await contentToggle.click()
+  await expect(ai).toBeHidden()
+  await expect(content).toBeVisible()
+  await contentToggle.click()
+  await expect(content).toBeHidden()
+  await toggle.click()
+  await expect(ai).toBeVisible()
+  await toggle.click()
+  await expect(ai).toBeHidden()
+  await expect(content).toBeHidden()
+})

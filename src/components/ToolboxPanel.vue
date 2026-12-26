@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
-import { VlAccordion, VlAlert, VlBadge, VlButton, VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlBadge, VlButton, VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import EditorTextarea from './EditorTextarea.vue'
 import type { EditorEdit, EditorWorkerResults, JsonObject, MapPath, ObjectRef, PathGeometry, PathOverride, WorkbenchEdit } from '@railability/editor-sdk'
 import { useConfirmation } from '@/core/confirmation'
@@ -19,7 +19,6 @@ const { map, info, generation, selection, busy, primary, history, historyIndex, 
 
 const definitions = [
   ['align', '对齐与分布', '对象与站名', 'list', '对齐、分布或等距整理所选对象'],
-  ['labels', '站名排版', '对象与站名', 'rail-text', '批量调整站名偏移、排列与字号'],
   ['replace', '查找替换', '对象与站名', 'search', '查找并批量替换主、副文本'],
   ['names', '地名生成', '对象与站名', 'compass', '生成地名列表或为所选车站命名'],
   ['pinyin', '站名拼音', '对象与站名', 'tag', '为所选车站生成拼音副站名'],
@@ -35,7 +34,7 @@ const toolGroups = ['对象与站名', '线路与区间', '查询与检查'] as 
 type Tool = typeof definitions[number][0]
 const lineTools = ['worksheet', 'spacing', 'geometry'] as const
 type LineTool = typeof lineTools[number]
-type PreviewTool = LineTool | 'align' | 'labels'
+type PreviewTool = LineTool | 'align'
 const active = ref<Tool>()
 const toolSearch = ref('')
 const toolSearchInput = ref<InstanceType<typeof VlInput>>()
@@ -52,9 +51,6 @@ const nativeTools = ['names', 'pinyin', 'mileage', 'routes'] as const
 type NativeTool = typeof nativeTools[number]
 const native = computed<NativeTool | undefined>(() => nativeTools.find(tool => tool === active.value))
 const align = ref('left')
-const layout = ref('horizontal')
-const x = ref('0')
-const y = ref('0')
 const find = ref('')
 const replacement = ref('')
 const scope = ref('all')
@@ -183,7 +179,7 @@ const routeExtraFields = computed(() => native.value === 'routes'
   ? nativeFields.value.filter(field => routeExtraIds.has(field.id))
   : [])
 const mileageDirty = ref(false)
-defineExpose({ openTool, setRouteEndpoint, mileageDirty })
+defineExpose({ openTool, switchTool, setRouteEndpoint, mileageDirty })
 let lastMileageLine = ''
 const auditFilter = ref<'all' | 'unnamed' | 'duplicate' | 'reference' | 'connection' | 'mileage'>('all')
 const auditFilterMatchers: Record<Exclude<typeof auditFilter.value, 'all'>, RegExp> = {
@@ -195,7 +191,7 @@ const auditFilterMatchers: Record<Exclude<typeof auditFilter.value, 'all'>, RegE
 }
 const stations = computed(() => {
   const instance = map.value
-  if (!visible || !['labels', 'names', 'pinyin'].includes(active.value ?? '') || !instance || !info.value) return []
+  if (!visible || !['names', 'pinyin'].includes(active.value ?? '') || !instance || !info.value) return []
   return selection.value.flatMap(target => {
     if (target.collection !== 'nodes') return []
     const item = instance.get({ collection: 'nodes', id: target.id })
@@ -256,7 +252,7 @@ function clearWorkbenchPreview() {
   pendingEdit.value = undefined
   if (queryTool.value && !['replace', 'audit'].includes(queryTool.value)) queryController.value?.abort()
 }
-watch([active, align, layout, x, y, selection, store.pickedInterval, line, start, end, fixed, geometry, corners,
+watch([active, align, selection, store.pickedInterval, line, start, end, fixed, geometry, corners,
   locale, generation, store.panel, store.editing, () => info.value?.revision], clearWorkbenchPreview, { flush: 'sync' })
 
 function setWholeLine() {
@@ -308,10 +304,11 @@ async function closePanel() {
   emit('close')
 }
 
-async function switchTool(tool: Tool) {
-  if (tool === active.value) return
-  if (!await guardMileageLeave()) return
+async function switchTool(tool: Tool): Promise<boolean> {
+  if (tool === active.value) return true
+  if (!await guardMileageLeave()) return false
   openTool(tool)
+  return true
 }
 
 async function jumpHistory(targetIndex: number) {
@@ -391,21 +388,6 @@ watch([start, end, line], () => { worksheetPage.value = 0 })
 watch(line, () => {
   if (active.value === 'geometry') loadGeometry()
 })
-const labelsValid = computed(() => {
-  const needsX = ['offset', 'alternate', 'main-size', 'secondary-size'].includes(layout.value)
-  const needsY = ['offset', 'alternate'].includes(layout.value)
-  if (needsX && (!x.value.trim() || !Number.isFinite(Number(x.value)))) return false
-  if (needsY && (!y.value.trim() || !Number.isFinite(Number(y.value)))) return false
-  return true
-})
-function previewLabels() {
-  const needsX = ['offset', 'alternate', 'main-size', 'secondary-size'].includes(layout.value)
-  const needsY = ['offset', 'alternate'].includes(layout.value)
-  void query('labels', {
-    op: 'labelLayout', targets: labelStations.value, mode: layout.value,
-    x: needsX ? Number(x.value) : 0, y: needsY ? Number(y.value) : 0,
-  })
-}
 watch(generation, () => {
   stopAll()
   routeFormRevision = undefined
@@ -808,6 +790,7 @@ async function onNativeSelectChange(toolName: NativeTool, fieldId: string, nextV
     }
     mileageDirty.value = false
     lastMileageLine = nextValue
+    if (status.mileage.running) stop('mileage')
     void runNative('mileage', 'edit')
   } else if (toolName === 'mileage') {
     mileageDirty.value = true
@@ -861,15 +844,6 @@ const operationLabels: Record<string, string> = {
         <small v-if="selection.length < 2" class="empty-text">{{ t('请先在画布中选择至少 2 个对象') }}</small>
         <VlButton v-if="!workbenchPreview" :disabled="selection.length < 2 || busy || !!queryController"
           @click="query('align', { op: 'align', targets: selection, mode: align })">{{ t('预览对齐') }}</VlButton>
-      </template>
-      <template v-else-if="active === 'labels'">
-        <div><VlBadge tone="neutral">{{ t('所选车站') }} · {{ labelStations.length }}</VlBadge></div>
-        <VlSelect v-model="layout" :label="t('排版方式')" :options="options([['horizontal', '横向'], ['vertical', '逐字竖排'], ['offset', '统一偏移'], ['alternate', '交错偏移'], ['main-size', '主站名字号'], ['secondary-size', '副站名字号']])" />
-        <VlInput v-if="['offset', 'alternate', 'main-size', 'secondary-size'].includes(layout)" v-model="x" :label="t(layout.endsWith('-size') ? '字号' : '水平偏移')" inputmode="decimal" />
-        <VlInput v-if="['offset', 'alternate'].includes(layout)" v-model="y" :label="t('垂直偏移')" inputmode="decimal" />
-        <small v-if="!labelStations.length" class="empty-text">{{ t('请先选择车站、线路或区间') }}</small>
-        <VlButton v-if="!workbenchPreview" :disabled="!labelStations.length || busy || !!queryController || !labelsValid"
-          @click="previewLabels">{{ t('预览站名排版') }}</VlButton>
       </template>
       <template v-else-if="active === 'replace' || active === 'audit'">
         <template v-if="active === 'replace'">

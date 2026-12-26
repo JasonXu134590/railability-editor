@@ -1,11 +1,49 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.6",
   "build": "__BUILD_NUMBER__",
   "releases": [
     {
+      "version": "1.1.6",
+      "date": "2026-12-26",
+      "build": "__BUILD_NUMBER__",
+      "items": [
+        "在社区中可以直接保存草稿、发布更新和改编作品。",
+        "编辑器 SDK 和独立 SDK 升级至 0.6.3。"
+      ],
+      "items_en": [
+        "Save drafts, publish updates and remix maps directly in the community.",
+        "Updated the editor and standalone SDKs to 0.6.3."
+      ],
+      "items_ja": [
+        "コミュニティで下書きの保存、更新の公開、作品のリミックスができるようになりました。",
+        "エディター SDK と単体 SDK を 0.6.3 に更新しました。"
+      ],
+      "items_zh_tw": [
+        "在社群中可以直接儲存草稿、發佈更新和改編作品。",
+        "編輯器 SDK 和獨立 SDK 升級至 0.6.3。"
+      ]
+    },
+    {
+      "version": "1.1.5",
+      "date": "2026-12-18",
+      "build": 1258,
+      "items": [
+        "新增 AI 助手。"
+      ],
+      "items_en": [
+        "Added the AI assistant."
+      ],
+      "items_ja": [
+        "AI アシスタントを追加しました。"
+      ],
+      "items_zh_tw": [
+        "新增 AI 助手。"
+      ]
+    },
+    {
       "version": "1.1.1",
       "date": "2026-12-14",
-      "build": "__BUILD_NUMBER__",
+      "build": 1240,
       "items": [
         "换乘站可按线路分别显示简称和站号，切换样式时保留站名方位。",
         "样式包可按需导入导出 SVG 图标，支持原位升级和补装资源。",

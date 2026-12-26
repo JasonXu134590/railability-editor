@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import {
   VlAccordion, VlAlert, VlBadge, VlButton, VlDivider, VlDropdown, VlEmptyState, VlIcon, VlIconButton, VlInput, VlProgress,
   VlScrollArea, VlSegmentedControl, type DropdownItem,
-} from '@valance-ui/vue'
+} from '@mizauka/valance-ui-vue'
 import type { ObjectRef, Point } from '@railability/editor-sdk'
 import type { EditorStore, ViewBookmark } from '@/core/editorStore'
 import { t } from '@/core/i18n'
 import { addMedia } from '@/core/media'
+import { hasModalDialog } from '@/core/modalFocus'
 import { canStackObject, collectionLabels, drawingGeometries, drawingGeometryOptions, drawingGeometrySamples, type DrawingGeometryChoice, objectLabel, stackingActions, toolItems } from '@/core/labels'
 import { loadBrowserBookmarks, type SnapSettings } from '@/core/storage'
 import InlineEditor from '@/components/InlineEditor.vue'
@@ -144,7 +146,6 @@ async function toggleFloatingStation() {
   if (!target || target.collection !== 'nodes' || store.isLocked(target)) return
   await store.toggleNodeStation(target)
 }
-const selectionHasNodes = computed(() => selection.value.some(target => target.collection === 'nodes'))
 const floatingCanStack = computed(() => !store.pickedInterval.value && !floatingLocked.value && Boolean(floating.value && canStackObject(floating.value.target)))
 const stackingMenuItems = computed(() => stackingActions.map(([id, label]) => ({
   id, label: t(label), disabled: busy.value,
@@ -164,10 +165,11 @@ const selectionMenuItems = computed(() => {
   const list = selection.value
   let pathCount = 0
   let stationCount = 0
+  const probeStations = list.length <= 256
   for (const item of list) {
     if (item.collection === 'paths') pathCount++
-    else if (stationCount < 2 && item.collection === 'nodes' && map.value?.get(item)?.station === true) stationCount++
-    if (stationCount >= 2 && pathCount > 2) break
+    else if (probeStations && stationCount < 2 && item.collection === 'nodes' && map.value?.get(item)?.station === true) stationCount++
+    if ((!probeStations || stationCount >= 2) && pathCount > 2) break
   }
   const showBar = list.length > 1 || !!region.value
   return [
@@ -278,7 +280,7 @@ let angleFrame = 0
 let angleSlider: { key: Angle; value: number } | undefined
 let syncAnglePanel: (() => void) | undefined
 const filters = [[1, '车站'], [2, '节点'], [4, '文字'], [8, '图标 / 图片']] as const
-let detach: (() => void) | undefined
+let interaction: ReturnType<typeof bindCanvas> | undefined
 let mediaAnchor: Point | undefined
 
 const contextPath = computed(() => {
@@ -359,7 +361,6 @@ const contextItems = computed<DropdownItem[]>(() => {
     ...(path || contextParentPath.value !== undefined ? [
       { id: 'add-line-badge', label: t('添加线路标识'), disabled: busy.value || store.isLocked({ collection: 'paths', id: path?.id ?? contextParentPath.value! }) },
       { id: 'select-line-stations', label: t('选择线路车站'), disabled: busy.value },
-      { id: 'toolbox:labels', label: t('站名排版'), disabled: busy.value },
       ...lineToolItems.value,
       { id: 'isolate-line', label: t('隔离线路'), disabled: busy.value || store.isolatedPath.value === (path?.id ?? contextParentPath.value) },
     ] : []),
@@ -413,13 +414,12 @@ const selectionActions = [
   { id: 'rotate-left', label: '逆时针旋转 90 度', short: '↶ 90°' },
   { id: 'rotate-right', label: '顺时针旋转 90 度', short: '↷ 90°' },
   { id: 'toolbox:align', label: '对齐与分布', short: '对齐', icon: 'list' },
-  { id: 'toolbox:labels', label: '站名排版', short: '站名排版', icon: 'rail-text' },
   { id: 'clear-selection', label: '清空选区', short: '清空选区', icon: 'close' },
 ] as const
 
 watch(map, (instance, _, cleanup) => {
-  detach?.()
-  detach = undefined
+  interaction?.destroy()
+  interaction = undefined
   mouseAnglePreviewing.value = false
   if (instance) {
     const saved = loadSavedViewAngles()
@@ -429,7 +429,7 @@ watch(map, (instance, _, cleanup) => {
     if (saved.elevation !== undefined && saved.projection === '2.5d') instance.setStationElevation(Math.max(0, Math.min(maxElevation.value, saved.elevation)))
   }
   perspective.value = instance?.getProjection() === '2.5d'
-  if (instance && overlay.value) detach = bindCanvas(instance, overlay.value, store)
+  if (instance && overlay.value) interaction = bindCanvas(instance, overlay.value, store)
   if (instance) cleanup(instance.on('viewanglepreview', values => {
     const wasPreviewing = mouseAnglePreviewing.value
     mouseAnglePreviewing.value = values !== null
@@ -586,11 +586,8 @@ watchEffect(cleanup => {
   cleanup(() => { clearTimeout(angleTimer); syncAnglePanel = undefined; stopView(); stopMousePreview() })
 }, { flush: 'post' })
 
-watchEffect(cleanup => {
-  const stage = host.value
-  const element = pathTools.value
-  const instance = map.value
-  const entry = floating.value
+watch([host, pathTools, map, floating, anglePreviewing, mouseAnglePreviewing, store.adjustPath, store.isolatedLayer, store.isolatedPath,
+  () => t('拖动延长'), () => store.canvasPreferences.value.precisionZoom], ([stage, element, instance, entry], _, cleanup) => {
   if (!stage || !element || !instance || !entry) return
   let frame = 0
   let stageWidth = stage.clientWidth
@@ -609,6 +606,8 @@ watchEffect(cleanup => {
     frame = 0
     if (anglePreviewing.value || mouseAnglePreviewing.value) return
     const [px, py] = instance.project(entry.point)
+    const handles = interaction?.extensionBounds() ?? []
+    const coversHandle = (x: number, y: number) => handles.some(rect => overlapArea(x, y, ...rect) > 0)
     const minLeft = 8
     const maxLeft = Math.max(8, stageWidth - elWidth - 8)
     const minTop = 56
@@ -653,7 +652,7 @@ watchEffect(cleanup => {
       ]
       for (const [cx, cy] of candidates) {
         if (cx >= minLeft && cx <= maxLeft && cy >= minTop && cy <= maxTop &&
-            overlapArea(cx, cy, box[0], box[1], box[2], box[3]) === 0) {
+            !coversHandle(cx, cy) && overlapArea(cx, cy, ...box) === 0) {
           left = cx
           top = cy
           placed = true
@@ -670,12 +669,27 @@ watchEffect(cleanup => {
         [clampX(px + pointGap), clampY(py - elHeight / 2)],
         [clampX(px - elWidth - pointGap), clampY(py - elHeight / 2)],
       ]
+      // When both ends are blocked, also try just beyond each handle.
+      for (const [x0, y0, x1, y1] of handles) {
+        if (x1 < 0 || x0 > stageWidth || y1 < 0 || y0 > stageHeight) continue
+        fallbacks.push(
+          [clampX(px - elWidth / 2), clampY(y1 + gap)],
+          [clampX(px - elWidth / 2), clampY(y0 - elHeight - gap)],
+          [clampX(x1 + gap), clampY(py - elHeight / 2)],
+          [clampX(x0 - elWidth - gap), clampY(py - elHeight / 2)],
+        )
+      }
+      let leastHandleOverlap = Infinity
       let bestScore = Infinity
       for (const [cx, cy] of fallbacks) {
+        let handleOverlap = 0
+        for (const rect of handles) handleOverlap += overlapArea(cx, cy, ...rect)
+        if (handleOverlap > leastHandleOverlap) continue
         const pointOverlap = overlapArea(cx, cy, pointBox[0], pointBox[1], pointBox[2], pointBox[3])
         const boxOverlap = box ? overlapArea(cx, cy, box[0], box[1], box[2], box[3]) : 0
         const score = pointOverlap * 1000 + boxOverlap
-        if (score < bestScore) {
+        if (handleOverlap < leastHandleOverlap || score < bestScore) {
+          leastHandleOverlap = handleOverlap
           bestScore = score
           left = cx
           top = cy
@@ -737,7 +751,7 @@ async function contextAction(id: string) {
     if (line !== undefined) await store.addLineBadge(line, point)
   } else if (id === 'exit-line-isolation') {
     await store.isolateLine()
-  } else if (id === 'toolbox:labels' || lineToolItems.value.some(item => item.id === id)) {
+  } else if (lineToolItems.value.some(item => item.id === id)) {
     const line = path?.id ?? parent
     if (line === undefined) return
     store.setTool('select')
@@ -796,7 +810,7 @@ async function contextAction(id: string) {
       const annotation: ObjectRef = { collection: 'annotations', id: result.id }
       store.setTool('select')
       store.select([annotation])
-      store.startInline(annotation, 'text', '')
+      store.editInline(annotation)
     }
   } else if (target) {
     if (id === 'copy-objects' || id === 'duplicate-here' || id.startsWith('stack-')) {
@@ -899,7 +913,7 @@ function stopAngleSlider() {
 }
 
 function closeStagePopovers(event: KeyboardEvent) {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || event.defaultPrevented || context.value || hasModalDialog()) return
   if (bookmarkRename.value) {
     bookmarkRename.value = undefined
     event.preventDefault()
@@ -1026,7 +1040,7 @@ function filePicked(event: Event) {
 }
 
 onMounted(() => { if (host.value) void store.mount(host.value) })
-onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detach = undefined; store.destroy() })
+onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); interaction?.destroy(); interaction = undefined; store.destroy() })
 </script>
 
 <template>
@@ -1065,13 +1079,13 @@ onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detac
       <template v-if="editing">
       <div class="stage-edit-controls">
         <div class="canvas-controls history-controls">
-          <VlIconButton icon="rail-undo" surface="transparent" :title="undoTitle" :aria-label="t('撤销')"
+          <VlIconButton icon="rail-undo" circular surface="transparent" :title="undoTitle" :aria-label="t('撤销')"
             :disabled="busy || (!drawingCount && !info?.canUndo)" @click="undo(); focusCanvasSurface()" />
-          <VlIconButton icon="rail-redo" surface="transparent" :title="redoTitle" :aria-label="t('重做')"
+          <VlIconButton icon="rail-redo" circular surface="transparent" :title="redoTitle" :aria-label="t('重做')"
             :disabled="busy || !!drawingCount || !info?.canRedo" @click="store.redo(); focusCanvasSurface()" />
         </div>
         <div class="canvas-controls mode-controls">
-          <VlSegmentedControl class="mode-segments" surface="surface" :model-value="tool" :options="modeOptions"
+          <VlSegmentedControl v-segment-accessibility="modeOptions" class="mode-segments" surface="surface" :model-value="tool" :options="modeOptions"
             :aria-label="t('编辑工具')" @update:model-value="value => { store.setTool(value); focusCanvasSurface() }" />
         </div>
       </div>
@@ -1114,7 +1128,7 @@ onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detac
           @click="store.setTool('select')">{{ t(activePlacement.label) }}</VlButton>
       </div>
       <VlDropdown v-if="tool !== 'line' && selection.length === 1 && !region" :items="selectionMenuItems" @select="item => emit('action', item.id)">
-        <template #trigger="{ open }"><VlButton size="sm" aria-haspopup="menu" :aria-expanded="open">{{ t('选区') }}</VlButton></template>
+        <template #trigger="{ open }"><VlButton size="sm" shape="pill" aria-haspopup="menu" :aria-expanded="open">{{ t('选区') }}</VlButton></template>
       </VlDropdown>
       <div v-if="tool !== 'line' && (selection.length > 1 || region)" class="selection-bar-row">
         <div class="canvas-controls selection-bar" role="group" :aria-label="t('选区操作')">
@@ -1125,8 +1139,7 @@ onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detac
             :icon="'icon' in item ? item.icon : undefined"
             :aria-label="t(item.label)" :title="t(item.label)"
             :disabled="(item.id.startsWith('rotate-') && (!canRotate || busy)) ||
-              (item.id === 'toolbox:align' && selection.length < 2) ||
-              (item.id === 'toolbox:labels' && !selectionHasNodes)"
+              (item.id === 'toolbox:align' && selection.length < 2)"
             @click="emit('action', item.id)">
             <template v-if="!mobile || !('icon' in item)" #default>{{ t(item.short) }}</template>
           </VlButton>
@@ -1254,7 +1267,7 @@ onBeforeUnmount(() => { stopAngleSlider(); cancelZoomSlider(); detach?.(); detac
       <div v-if="map && viewAngle && !loading" ref="anglePanel" class="angle-controls stage-fade" :class="{ 'above-minimap': minimap }">
         <header class="angle-heading">
           <strong>{{ t('视角') }}</strong>
-          <VlIconButton icon="close" size="sm" surface="transparent" :title="t('关闭')" @click="viewAngle = false" />
+          <VlIconButton icon="close" size="sm" surface="transparent" :title="t('关闭')" :aria-label="t('关闭')" @click="viewAngle = false" />
         </header>
         <label v-for="field in visibleAngleFields" :key="field.key" class="angle-row">
           <span class="angle-row-head">{{ t(field.label) }}<output :data-angle="field.key"></output></span>

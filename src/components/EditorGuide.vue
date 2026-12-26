@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { VlButton, VlSelect } from '@valance-ui/vue'
+import { VlButton, VlSelect } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { guideChapters } from '@/core/guide'
 import { t } from '@/core/i18n'

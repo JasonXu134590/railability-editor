@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlButton, VlIconButton } from '@valance-ui/vue'
+import { VlButton, VlIconButton } from '@mizauka/valance-ui-vue'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import type { Bounds, Point, RailMap } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
@@ -176,9 +176,12 @@ onBeforeUnmount(() => { clearTimeout(timer); stopNavigation() })
           </svg>
         </span>
       </VlButton>
-      <VlIconButton class="minimap-close" icon="close" size="xs" surface="chip"
-        :title="t('关闭小地图')" :aria-label="t('关闭小地图')"
-        @pointerdown.stop @click.stop="emit('close')" />
+      <!-- Valance's elastic press temporarily sets position: relative on the button. -->
+      <span class="minimap-close-anchor">
+        <VlIconButton class="minimap-close" icon="close" size="xs" surface="chip"
+          :title="t('关闭小地图')" :aria-label="t('关闭小地图')"
+          @pointerdown.stop @click.stop="emit('close')" />
+      </span>
     </div>
   </Transition>
 </template>

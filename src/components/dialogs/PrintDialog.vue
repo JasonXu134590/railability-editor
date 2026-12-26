@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { VlAlert, VlBadge, VlButton, VlInput, VlProgress, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAlert, VlBadge, VlButton, VlCheckbox, VlDivider, VlInput, VlProgress, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
+import ExportDisclaimerDialog from '@/components/dialogs/ExportDisclaimerDialog.vue'
 import type { EditorImageOptions } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
+import { exportDisclaimerSeen, markExportDisclaimerSeen, type ExportDisclaimerKind } from '@/core/exportDisclaimer'
 import { imageExportBounds, validPngScale, type ImageExportPreferences } from '@/core/imageExport'
 import { t } from '@/core/i18n'
 import { options } from '@/core/labels'
@@ -40,7 +42,14 @@ const layout = computed<PrintLayout | null>(() => {
 const error = ref('')
 const notice = ref('')
 const noticeWarning = ref(false)
+const disclaimerAccepted = ref(false)
+const disclaimerDialogOpen = ref(false)
+const disclaimerKind = ref<ExportDisclaimerKind>('image')
+const pendingVector = ref<boolean | null>(null)
 const running = ref<'image' | 'print' | 'pdf' | null>(null)
+const showCheckbox = computed(() => operation === 'print'
+  ? (exportDisclaimerSeen.image || exportDisclaimerSeen.pdf)
+  : exportDisclaimerSeen.image)
 const progress = ref<PdfProgress>()
 const pngProgress = ref<number>()
 const format = computed(() => operation === 'export-svg' || operation === 'print' ? 'svg' : 'png')
@@ -59,9 +68,12 @@ watch(() => operation, value => {
   controller?.abort()
   running.value = null
   progress.value = undefined
-  if (!value) { pdfSession.dispose(); return }
+  if (!value) { pdfSession.dispose(); disclaimerDialogOpen.value = false; pendingVector.value = null; return }
   error.value = ''
   notice.value = ''
+  disclaimerAccepted.value = false
+  disclaimerDialogOpen.value = false
+  pendingVector.value = null
 }, { immediate: true })
 watch(exportBounds, bounds => { if (operation) preferences.recommend(bounds) }, { immediate: true })
 
@@ -76,7 +88,43 @@ watch(margin, value => { if (!invalidMargin.value) marginSlider.value = Number(v
 function close() {
   controller?.abort()
   pdfSession.dispose()
+  disclaimerDialogOpen.value = false
+  pendingVector.value = null
   emit('close')
+}
+function openDisclaimerPreview() {
+  pendingVector.value = null
+  disclaimerKind.value = operation === 'print' ? 'pdf' : 'image'
+  disclaimerDialogOpen.value = true
+}
+function closeDisclaimerDialog() {
+  disclaimerDialogOpen.value = false
+  pendingVector.value = null
+}
+function confirmDisclaimerDialog() {
+  markExportDisclaimerSeen(disclaimerKind.value)
+  disclaimerAccepted.value = true
+  disclaimerDialogOpen.value = false
+  const vector = pendingVector.value
+  pendingVector.value = null
+  if (vector !== null) void generate(vector)
+}
+function requestGenerate(vector = false) {
+  const plan = operation === 'print' ? layout.value : null
+  if (!store.map.value || !operation || !scopeAvailable.value || running.value || (operation === 'print' && !plan)) return
+  if (format.value === 'png' && !validPngScale(scale.value)) {
+    error.value = t('请输入有效的 PNG 倍率')
+    return
+  }
+  const kind: ExportDisclaimerKind = vector ? 'pdf' : 'image'
+  if (!exportDisclaimerSeen[kind]) {
+    disclaimerKind.value = kind
+    pendingVector.value = vector
+    disclaimerDialogOpen.value = true
+    return
+  }
+  if (!disclaimerAccepted.value) return
+  void generate(vector)
 }
 function stop() {
   controller?.abort()
@@ -182,7 +230,7 @@ async function generate(vector = false) {
   const instance = store.map.value
   const factor = Number(scale.value)
   const plan = operation === 'print' ? layout.value : null
-  if (!instance || !operation || !scopeAvailable.value || running.value || (operation === 'print' && !plan)) return
+  if (!instance || !operation || !scopeAvailable.value || !disclaimerAccepted.value || running.value || (operation === 'print' && !plan)) return
   if (format.value === 'png' && !validPngScale(scale.value)) {
     error.value = t('请输入有效的 PNG 倍率')
     return
@@ -275,6 +323,13 @@ async function generate(vector = false) {
       </template>
       <VlSwitch v-model="basemap" :label="t('包含底图')" :disabled="!!running" />
       <VlSwitch v-if="operation !== 'export-region'" v-model="legend" :label="t('包含图例')" :disabled="!!running" />
+      <VlDivider spacing="sm" />
+      <div class="export-disclaimer-row">
+        <VlCheckbox v-if="showCheckbox" v-model="disclaimerAccepted" class="export-disclaimer" :disabled="!!running"
+          :label="t('我已阅读并同意《导出版权与免责声明》')" />
+        <small v-else class="inline-hint">{{ t('首次导出需阅读并确认《导出版权与免责声明》') }}</small>
+        <VlButton size="xs" variant="ghost" :disabled="!!running" @click="openDisclaimerPreview">{{ t('查看声明') }}</VlButton>
+      </div>
       <div v-if="running === 'pdf'" class="field-stack" role="status">
         <small class="inline-hint">{{ t('正在生成矢量 PDF…') }}<template v-if="progress"> · {{ progress.done }} / {{ progress.total }}</template></small>
         <VlProgress :indeterminate="!progress || !progress.total" :value="progress && progress.total ? Math.round(progress.done * 100 / progress.total) : 0" :aria-label="t('正在生成矢量 PDF…')" />
@@ -289,10 +344,17 @@ async function generate(vector = false) {
       <VlButton v-if="running" variant="danger" @click="stop">{{ t('停止') }}</VlButton>
       <VlButton v-else @click="close">{{ t('取消') }}</VlButton>
       <template v-if="operation === 'print'">
-        <VlButton variant="secondary" :loading="running === 'print'" :disabled="!layout || !!running" @click="generate()">{{ t('打印') }}</VlButton>
-        <VlButton variant="primary" :loading="running === 'pdf'" :disabled="!layout || !!running" @click="generate(true)">{{ t('下载矢量 PDF') }}</VlButton>
+        <VlButton variant="secondary" :loading="running === 'print'" :disabled="!layout || (exportDisclaimerSeen.image && !disclaimerAccepted) || !!running" @click="requestGenerate()">{{ t('打印') }}</VlButton>
+        <VlButton variant="primary" :loading="running === 'pdf'" :disabled="!layout || (exportDisclaimerSeen.pdf && !disclaimerAccepted) || !!running" @click="requestGenerate(true)">{{ t('下载矢量 PDF') }}</VlButton>
       </template>
-      <VlButton v-else variant="primary" :loading="running === 'image'" :disabled="!scopeAvailable || !!running || (format === 'png' && !validPngScale(scale))" @click="generate()">{{ t('导出') }}</VlButton>
+      <VlButton v-else variant="primary" :loading="running === 'image'" :disabled="!scopeAvailable || (exportDisclaimerSeen.image && !disclaimerAccepted) || !!running || (format === 'png' && !validPngScale(scale))" @click="requestGenerate()">{{ t('导出') }}</VlButton>
     </template>
   </EditorDialog>
+  <ExportDisclaimerDialog
+    :open="disclaimerDialogOpen"
+    :kind="disclaimerKind"
+    :confirm-label="pendingVector !== null ? t('我已阅读并同意，继续导出') : t('我已阅读并同意')"
+    @close="closeDisclaimerDialog"
+    @confirm="confirmDisclaimerDialog"
+  />
 </template>

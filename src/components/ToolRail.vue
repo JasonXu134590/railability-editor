@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlButton, VlDivider, VlIcon, VlIconButton, VlTooltip } from '@valance-ui/vue'
+import { VlButton, VlDivider, VlIcon, VlIconButton, VlTooltip } from '@mizauka/valance-ui-vue'
 import type { EditorStore, Panel, Tool } from '@/core/editorStore'
 import { t } from '@/core/i18n'
 import { toolHints, toolItems } from '@/core/labels'
@@ -11,6 +11,7 @@ const panels = [
   { id: 'layers', icon: 'rail-layers', label: '图层与方案' },
   { id: 'styles', icon: 'rail-styles', label: '样式' },
   { id: 'toolbox', icon: 'rail-toolbox', label: '工具箱' },
+  { id: 'ai', icon: 'rail-ai', label: 'AI 助手' },
 ] as const
 const panelActive = (id: Panel) => id === 'content' ? !!contentOpen : store.panel.value === id
 const railTools = toolItems.filter(item => item.id !== 'select')

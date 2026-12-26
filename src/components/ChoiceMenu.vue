@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { VlButton, VlPopover, VlScrollArea, type IconName } from '@valance-ui/vue'
+import { VlButton, VlPopover, VlScrollArea, type IconName } from '@mizauka/valance-ui-vue'
 
 const { checkRole = 'menuitemradio', keepOpen } = defineProps<{
   label: string

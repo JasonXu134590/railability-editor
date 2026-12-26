@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
-import { VlButton, VlDivider, VlIconButton } from '@valance-ui/vue'
+import { VlButton, VlDivider, VlIconButton } from '@mizauka/valance-ui-vue'
 import type { JsonObject, RailMap } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'
 import { hatchValue, normalizeHatch } from '@/core/styleHatch'

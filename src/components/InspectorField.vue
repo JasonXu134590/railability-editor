@@ -3,7 +3,7 @@ import ColorLibrary from './ColorLibrary.vue'
 import EditorTextarea from './EditorTextarea.vue'
 import { updateColor } from '@/core/colorLibrary'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { VlAlert, VlButton, VlInput, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAlert, VlButton, VlInput, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import type { EditorField, JsonValue } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'
 
@@ -113,7 +113,7 @@ async function save(raw: JsonValue) {
 }
 
 function saveOnShortcut(event: KeyboardEvent) {
-  if (!multiline || event.isComposing || !(event.ctrlKey || event.metaKey)) return
+  if (event.isComposing || !(event.ctrlKey || event.metaKey)) return
   event.preventDefault()
   void save(draft.value)
 }

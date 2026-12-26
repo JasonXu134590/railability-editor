@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlButton, VlDivider, VlIconButton, VlInput, VlSelect } from '@valance-ui/vue'
+import { VlButton, VlDivider, VlIconButton, VlInput, VlSelect } from '@mizauka/valance-ui-vue'
 import StyleColorField from './style-editor/StyleColorField.vue'
 import type { JsonObject, JsonValue } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'

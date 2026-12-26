@@ -10,7 +10,7 @@ export function useStationSelection(store: EditorStore, isVisible: () => boolean
   const stationOnlySelection = computed(() => rawSelection.value.length > 0 &&
     rawSelection.value.every(ref => ref.collection === 'nodes' || ref.collection === 'interchanges'))
   const sourceRefs = computed<ObjectRef[]>(() => {
-    if (!isVisible() || !map.value || !info.value) return []
+    if (!isVisible() || !stationOnlySelection.value || !map.value || !info.value) return []
     const seen = new Set<number>()
     const refs: ObjectRef[] = []
     const add = (ref: ObjectRef) => { if (ref.collection === 'nodes' && !seen.has(ref.id)) { seen.add(ref.id); refs.push(ref) } }
@@ -33,9 +33,9 @@ export function useStationSelection(store: EditorStore, isVisible: () => boolean
     const applicable = rows.filter(r => clusterScope.value ? r.context?.clusterStyle : r.context?.style)
     return applicable.length ? applicable : rows
   })
-  watch([stationRows, clusterScope], ([rows, cluster]) => {
-    store.stationHighlight.value = bothScopes.value
-      ? { cluster, ids: new Set(rows.filter(r => !r.locked).map(r => r.ref.id)) } : undefined
+  watch([bothScopes, clusterScope], ([active, cluster]) => {
+    store.stationHighlight.value = active
+      ? { cluster, ids: new Set(stationRows.value.filter(r => !r.locked).map(r => r.ref.id)) } : undefined
   }, { immediate: true })
   onBeforeUnmount(() => { store.stationHighlight.value = undefined })
   const selectedStations = computed(() => stationRows.value.map(row => row.ref))

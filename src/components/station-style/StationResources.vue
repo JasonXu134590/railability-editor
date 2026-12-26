@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { styleText } from '@/core/styleText'
 import { computed, ref } from 'vue'
-import { VlAccordion, VlAlert, VlBadge, VlButton, VlDivider, VlSwitch } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlBadge, VlButton, VlDivider, VlSwitch } from '@mizauka/valance-ui-vue'
 import type { Command, JsonObject, StationStyle, StyleReference } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
 import StationStylePicker from './StationStylePicker.vue'

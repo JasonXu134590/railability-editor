@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { VlIconButton } from '@valance-ui/vue'
+import { VlIconButton } from '@mizauka/valance-ui-vue'
 import ChoiceMenu from '@/components/ChoiceMenu.vue'
 import { t } from '@/core/i18n'
 import type { PanelDock } from '@/core/panelLayout'

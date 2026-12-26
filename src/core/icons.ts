@@ -1,4 +1,4 @@
-import { registerIcons, type IconNode } from '@valance-ui/vue'
+import { registerIcons, type IconNode } from '@mizauka/valance-ui-vue'
 
 /**
  * Custom flat-geometric rail editor icons registered into ValanceUI's icon registry.
@@ -61,6 +61,10 @@ const EDITOR_ICONS: Record<string, IconNode[]> = {
   ],
   'rail-toolbox': [
     { tag: 'path', attrs: { d: 'M8 7V4h8v3M3 7h18v14H3ZM3 12h18M10 10v4h4v-4Z' } },
+  ],
+  'rail-ai': [
+    { tag: 'path', attrs: { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z' } },
+    { tag: 'path', attrs: { d: 'M18.5 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z' } },
   ],
   'rail-undo': [
     { tag: 'path', attrs: { d: 'M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3' } },

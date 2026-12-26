@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { styleText } from '@/core/styleText'
 import { computed, ref, watch } from 'vue'
 import {
   VlAccordion, VlAlert, VlBadge, VlButton, VlCard, VlEmptyState,
   VlIconButton, VlInput, VlPagination, VlPanel, VlSegmentedControl, VlSelect,
-} from '@valance-ui/vue'
+} from '@mizauka/valance-ui-vue'
 import type { Collections, Entity, JsonObject, ObjectRef, StyleReference } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
 import { t, useEditorI18n } from '@/core/i18n'
@@ -448,7 +449,7 @@ function styleLayerCount(item: JsonObject) {
             <VlInput :model-value="librarySearch" clearable prefix-icon="search"
               :aria-label="t('搜索样式')" :placeholder="t('搜索样式')"
               @update:model-value="emit('update:librarySearch', String($event))" />
-            <VlSegmentedControl v-model="kindFilter" size="sm" :aria-label="t('按样式类型筛选')" :options="filterOptions" />
+            <VlSegmentedControl v-segment-accessibility v-model="kindFilter" size="sm" :aria-label="t('按样式类型筛选')" :options="filterOptions" />
           </div>
         </template>
 

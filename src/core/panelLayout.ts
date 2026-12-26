@@ -150,8 +150,10 @@ export function usePanelLayout(
       dock: placement, blockedSide: placement === 'float' ? undefined : placement, target: 'float',
     }
     workspaceElement.classList.add('panel-gesture-active')
-    if (event.isTrusted) workspaceElement.setPointerCapture(event.pointerId)
     attachGestureListeners()
+    if (event.isTrusted) {
+      try { workspaceElement.setPointerCapture(event.pointerId) } catch { /* pointer no longer active */ }
+    }
   }
 
   function paint() {

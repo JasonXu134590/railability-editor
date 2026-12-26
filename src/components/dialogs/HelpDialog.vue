@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlButton, VlEmptyState, VlInput, VlKbd } from '@valance-ui/vue'
+import { VlButton, VlEmptyState, VlInput, VlKbd } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { t } from '@/core/i18n'
 

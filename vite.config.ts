@@ -18,6 +18,7 @@ export default defineConfig({
     } : undefined,
   },
   base: './',
+  worker: { format: 'es' },
   plugins: [
     vue(),
     {
@@ -46,7 +47,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           vue: ['vue'],
-          valance: ['@valance-ui/vue'],
+          valance: ['@mizauka/valance-ui-vue'],
         },
       },
     },

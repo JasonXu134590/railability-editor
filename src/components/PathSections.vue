@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlAlert, VlButton, VlPagination, VlSelect } from '@valance-ui/vue'
+import { VlAlert, VlButton, VlPagination, VlSelect } from '@mizauka/valance-ui-vue'
 import type { MapPath, ObjectRef, PathOverride } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
 import { t } from '@/core/i18n'

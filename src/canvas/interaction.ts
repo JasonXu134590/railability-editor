@@ -1,11 +1,11 @@
 import type { Bounds, Command, DrawingInsertion, EditorQuery, EditorQueryResults, MediaFrame, ObjectRef, PathGeometry, PickedInterval, Point, RailMap } from '@railability/editor-sdk'
 import { watch } from 'vue'
-import { useToast } from '@valance-ui/vue'
+import { useToast } from '@mizauka/valance-ui-vue'
 import { objectKey, sameObject, type EditorStore } from '@/core/editorStore'
 import { t } from '@/core/i18n'
 import { stationCapability, type StationTarget } from '@/core/stationStyleSdk'
 import { hasModalDialog } from '@/core/modalFocus'
-import { createOverlayRenderer, type OverlayFrame, type OverlayStroke } from './overlayRenderer'
+import { createOverlayRenderer, markerLabelFont, type OverlayFrame, type OverlayStroke } from './overlayRenderer'
 import { mediaCorners, mediaHandles } from './mediaTransform'
 
 interface Vertex { point: Point; ordinary: boolean; id?: number; insertion?: DrawingInsertion; revision?: number; geometry?: PathGeometry; direction?: number }
@@ -77,7 +77,7 @@ interface Drag {
 
 type SnapQuery = Extract<EditorQuery, { op: 'snap' }>
 type SnapResult = Omit<EditorQueryResults['snap'], 'target'> & { target?: number }
-type SnapInput = Pick<SnapQuery, 'point' | 'anchor' | 'anchors' | 'exclude' | 'excludeNodes' | 'excludePaths' | 'layer' | 'station' | 'newStation' | 'angle' | 'lengthReferences' | 'shape'>
+type SnapInput = Pick<SnapQuery, 'point' | 'anchor' | 'anchors' | 'exclude' | 'excludeNodes' | 'excludePaths' | 'layer' | 'station' | 'newStation' | 'angle' | 'lengthReferences' | 'shape'> & { gridOnly?: boolean }
 const snapGuide = ([from, to]: [Point, Point], equalLength = false): OverlayStroke => ({
   points: [from, to], guide: true, width: 1.5, equalLength,
 })
@@ -169,6 +169,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   let draftLayer: number | undefined
   let settledLine: Point[] = []
   let draftStations = new Float64Array()
+  let liveDraftStations = new Float64Array(36)
   let draftLengthReferences: [Point, Point][] = []
   let draftMarkers: { color: string; kind: string; items: OverlayFrame['markers'] } | undefined
   let draftTip: { vertex: Vertex; points: Point[]; joined?: Point[]; length: number; filled: boolean; revision?: number } | undefined
@@ -224,8 +225,11 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   let surfaceHeight = surface.clientHeight
   function invalidateCanvasRect() {
     canvasRect = undefined
-    surfaceWidth = surface.clientWidth
-    surfaceHeight = surface.clientHeight
+    const width = surface.clientWidth
+    const height = surface.clientHeight
+    if (surfaceWidth !== width || surfaceHeight !== height) handlePositions.clear()
+    surfaceWidth = width
+    surfaceHeight = height
   }
   const rectObserver = new ResizeObserver(invalidateCanvasRect)
   rectObserver.observe(canvas)
@@ -424,6 +428,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           continue
         }
         if (sameObject(target, selectedMedia?.target)) continue
+        if (store.inline.value?.note && sameObject(target, store.inline.value.target)) continue
         const frame = objectGeometry(target, true, targets.length === 1 ? 2048 : 64)
         selected.strokes.push(...frame.strokes)
         selected.markers.push(...frame.markers)
@@ -470,17 +475,18 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     }
   }
 
-  function snap(input: Pointer, { point = map.unproject(input.point), station = false, ...options }: Partial<SnapInput> = {}): SnapResult {
+  function snap(input: Pointer, { point = map.unproject(input.point), station = false, gridOnly = false, ...options }: Partial<SnapInput> = {}): SnapResult {
     const settings = store.snap.value
     const enabled = store.snapEnabled.value && !input.alt
     const force = input.force && !input.alt && (options.anchor !== undefined || !!options.anchors?.length)
     if (!options.shape && !force && (!enabled || !Object.values(settings).some(Boolean))) return { point, guides: [] }
     const shape = store.tool.value === 'shape'
     const result = map.inspect({
-      op: 'snap', ...options, point, station: enabled && station, snapScale: store.canvasPreferences.value.snapScale,
+      op: 'snap', ...options, point, station: !gridOnly && enabled && station, snapScale: store.canvasPreferences.value.snapScale,
       touch: input.touch, force, grid: enabled && settings.grid,
-      nodes: enabled && settings.node, stations: enabled && settings.station, alignment: enabled && settings.alignment,
-      parallel: enabled && settings.parallel && !shape, length: enabled && settings.length && !shape,
+      nodes: !gridOnly && enabled && settings.node, stations: !gridOnly && enabled && settings.station,
+      alignment: !gridOnly && enabled && settings.alignment,
+      parallel: !gridOnly && enabled && settings.parallel && !shape, length: !gridOnly && enabled && settings.length && !shape,
     })
     return { ...result, target: result.target ?? undefined }
   }
@@ -551,14 +557,121 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     })
   }
 
+  function stationHeadingDeg(a: Point, b: Point) {
+    return ((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI) % 360 + 360) % 360
+  }
+
+  function curveTangentDeg(points: readonly Point[], target: Point, startIndex = 0): [number | undefined, number] {
+    if (points.length < 2) return [undefined, startIndex]
+    let bestDist2 = Infinity
+    let bestIndex = startIndex
+    for (let i = startIndex; i < points.length; i++) {
+      const dx = points[i][0] - target[0]
+      const dy = points[i][1] - target[1]
+      const d2 = dx * dx + dy * dy
+      if (d2 < bestDist2) {
+        bestDist2 = d2
+        bestIndex = i
+        if (d2 < 1e-6) break
+      }
+    }
+    if (bestDist2 > 4) return [undefined, startIndex]
+    const prev = bestIndex > 0 ? points[bestIndex - 1] : undefined
+    const next = bestIndex + 1 < points.length ? points[bestIndex + 1] : undefined
+    const hasIn = !!prev && distance(prev, points[bestIndex]) > 1e-4
+    const hasOut = !!next && distance(points[bestIndex], next) > 1e-4
+    if (hasIn && hasOut) {
+      const inRad = Math.atan2(points[bestIndex][1] - prev![1], points[bestIndex][0] - prev![0])
+      const outRad = Math.atan2(next![1] - points[bestIndex][1], next![0] - points[bestIndex][0])
+      const bx = Math.cos(inRad) + Math.cos(outRad)
+      const by = Math.sin(inRad) + Math.sin(outRad)
+      if (bx * bx + by * by > 1e-8) return [((Math.atan2(by, bx) * 180 / Math.PI) % 360 + 360) % 360, bestIndex]
+      return [stationHeadingDeg(points[bestIndex], next!), bestIndex]
+    }
+    if (hasOut) return [stationHeadingDeg(points[bestIndex], next!), bestIndex]
+    if (hasIn) return [stationHeadingDeg(prev!, points[bestIndex]), bestIndex]
+    return [undefined, bestIndex]
+  }
+
+  function writeStationRecord(out: Float64Array, at: number, point: Point, prev?: Point, after?: Point, terminal = false, curveAngle?: number) {
+    const hasIn = !!prev && distance(prev, point) > 1e-4
+    const hasOut = !!after && distance(point, after) > 1e-4
+    const inDeg = hasIn ? stationHeadingDeg(prev!, point) : (hasOut ? stationHeadingDeg(point, after!) : 0)
+    const outDeg = hasOut ? stationHeadingDeg(point, after!) : inDeg
+    let angle = curveAngle ?? outDeg
+    if (curveAngle === undefined && hasIn && hasOut) {
+      const inRad = inDeg * Math.PI / 180
+      const outRad = outDeg * Math.PI / 180
+      const bx = Math.cos(inRad) + Math.cos(outRad)
+      const by = Math.sin(inRad) + Math.sin(outRad)
+      if (bx * bx + by * by > 1e-8) angle = ((Math.atan2(by, bx) * 180 / Math.PI) % 360 + 360) % 360
+    }
+    out[at] = point[0]
+    out[at + 1] = point[1]
+    out[at + 2] = angle
+    out[at + 3] = inDeg
+    out[at + 4] = outDeg
+    out[at + 5] = (hasIn ? 1 : 0) | (hasOut ? 2 : 0) | (terminal ? 4 : 0)
+  }
+
+  function draftStationRecords(nextVertex?: Vertex, curvePoints?: readonly Point[]) {
+    const closesLoop = !!nextVertex && vertices.length >= 2 && distance(vertices[0].point, nextVertex.point) < 0.001
+    const totalVertices = vertices.length + (nextVertex && !closesLoop ? 1 : 0)
+    const hasNextStation = !!nextVertex && !closesLoop && !nextVertex.ordinary && nextVertex.id === undefined
+    const settledCount = draftStations.length / 6
+    const count = settledCount + (hasNextStation ? 1 : 0)
+    if (!count || !nextVertex) return draftStations
+    if (liveDraftStations.length < count * 6) liveDraftStations = new Float64Array(Math.max(count * 6, 36))
+    const out = liveDraftStations.subarray(0, count * 6)
+    if (settledCount) {
+      out.set(draftStations)
+      if (closesLoop && !vertices[0].ordinary && vertices[0].id === undefined) {
+        const after0 = vertices.length > 1 ? vertices[1].point : undefined
+        const prev0 = vertices[vertices.length - 1].point
+        const [ang] = curvePoints ? curveTangentDeg(curvePoints, vertices[0].point, 0) : [undefined]
+        writeStationRecord(out, 0, vertices[0].point, prev0, after0, false, ang)
+      }
+      // Only the last settled vertex's outgoing heading/terminal state changes as the tip moves.
+      const lastIndex = vertices.length - 1
+      const last = vertices[lastIndex]
+      if (!last.ordinary && last.id === undefined) {
+        const prev = lastIndex > 0 ? vertices[lastIndex - 1].point : undefined
+        const searchFrom = curvePoints ? Math.max(0, curvePoints.length - 48) : 0
+        const [ang] = curvePoints ? curveTangentDeg(curvePoints, last.point, searchFrom) : [undefined]
+        writeStationRecord(out, (settledCount - 1) * 6, last.point, prev, nextVertex.point, !closesLoop && totalVertices >= 2 && lastIndex === 0, ang)
+      }
+    }
+    if (hasNextStation) {
+      const prev = vertices.length ? vertices[vertices.length - 1].point : undefined
+      const searchFrom = curvePoints ? Math.max(0, curvePoints.length - 16) : 0
+      const [ang] = curvePoints ? curveTangentDeg(curvePoints, nextVertex.point, searchFrom) : [undefined]
+      writeStationRecord(out, settledCount * 6, nextVertex.point, prev, undefined, totalVertices >= 2, ang)
+    }
+    return out
+  }
+
   function refreshDraftPath(tip?: NonNullable<typeof draftTip>) {
     draftMarkers = undefined
     draftTip = undefined
     const filled = store.lineKind.value === 'terrain' && store.filled.value && vertices.length > 2
     settledLine = tip?.joined ?? (vertices.length === 2 ? tip?.points : undefined) ?? linePreview(vertices, filled)
     lastLength = tip?.length ?? (vertices.length > 1 ? routeLength(linePreview(vertices.slice(-2))) : null)
-    draftStations = Float64Array.from(vertices.filter(vertex => !vertex.ordinary && vertex.id === undefined)
-      .flatMap(vertex => vertex.point))
+    let stationCount = 0
+    for (const vertex of vertices) if (!vertex.ordinary && vertex.id === undefined) stationCount++
+    draftStations = new Float64Array(stationCount * 6)
+    let cursor = 0
+    let curveIndex = 0
+    for (let i = 0; i < vertices.length; i++) {
+      const vertex = vertices[i]
+      if (vertex.ordinary || vertex.id !== undefined) continue
+      const prev = i > 0 ? vertices[i - 1].point : undefined
+      const after = i + 1 < vertices.length ? vertices[i + 1].point : undefined
+      const terminal = vertices.length >= 2 && (i === 0 || i === vertices.length - 1)
+      const [ang, nextIndex] = curveTangentDeg(settledLine, vertex.point, curveIndex)
+      curveIndex = nextIndex
+      writeStationRecord(draftStations, cursor, vertex.point, prev, after, terminal, ang)
+      cursor += 6
+    }
     const recent = vertices.slice(-257)
     draftLengthReferences = recent.slice(1).map((vertex, index) => [recent[index].point, vertex.point])
   }
@@ -632,12 +745,22 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   }
 
   function textPreview(): OverlayFrame['textPreview'] {
+    const draft = store.inline.value
+    // The note itself becomes a DOM editor. Hide its saved canvas copy once.
+    if (draft?.note && draft.target.collection === 'annotations' && store.editing.value &&
+        !store.loading.value && !drag?.moved && !nudge) {
+      if (!sameObject(previewTextTarget, draft.target)) {
+        previewTextFull = false
+        previewTextTarget = { collection: 'annotations', id: draft.target.id }
+        map.setEditorTextPreviewTarget(previewTextTarget)
+      }
+      return
+    }
     if (!store.editing.value || store.loading.value || drag || selectionPan || temporaryPan || secondary ||
         middle !== undefined || touches.size || nudge) {
       clearTextPreview()
       return
     }
-    const draft = store.inline.value
     let preview = store.propertyTextPreview.value
     if (!preview && draft && (draft.value !== draft.initialValue || draft.secondaryValue !== draft.initialSecondaryValue)) {
       const { collection, id } = draft.target
@@ -848,6 +971,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       const filled = kind === 'terrain' && store.filled.value
       const style = kind === 'terrain' ? undefined : store.drawingLineStyle.value
       const stationStyle = kind === 'rail' ? store.drawingStationStyle.value : undefined
+      const nativePath = kind !== 'terrain' && (style !== undefined || stationStyle !== undefined)
       const drawingPaths: Point[][] = []
       let draftPoints = settledLine
       if (next) {
@@ -866,19 +990,21 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           }
           if (preview.joined) draftPoints = preview.joined
           else if (vertices.length === 1) draftPoints = preview.points
-          else if (style !== undefined) drawingPaths.push(preview.points)
+          else if (nativePath) drawingPaths.push(preview.points)
           else strokes.push({ points: preview.points, color, width: 3 })
         }
       }
       if (draftPoints.length > 1) {
-        if (style !== undefined) drawingPaths.unshift(draftPoints)
+        if (nativePath) drawingPaths.unshift(draftPoints)
         else strokes.push({ points: draftPoints, color, width: 3,
           fill: filled && vertices.length + Number(!!next) > 2 ? withAlpha(color, 0.18) : undefined })
       }
       const nextStation = stationStyle !== undefined && !!next && !next.vertex.ordinary && next.vertex.id === undefined
       if (drawingPaths.length || stationStyle !== undefined) {
-        drawing = { paths: drawingPaths, style, color, stationStyle, stations: draftStations,
-          nextStation: nextStation && next ? next.vertex.point : undefined }
+        const activeCurve = drawingPaths.length ? drawingPaths[drawingPaths.length - 1] : draftPoints
+        drawing = { paths: drawingPaths, style, color, stationStyle,
+          stations: stationStyle !== undefined ? draftStationRecords(next?.vertex, activeCurve) : draftStations,
+          stationMeta: true }
       }
       if (length === null) length = lastLength
       if (!draftMarkers || draftMarkers.color !== color || draftMarkers.kind !== kind) {
@@ -1126,7 +1252,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       store.setError(t(minimum === 3 ? '地形至少需要三个不同的顶点' : '路径至少需要两个不同的点'))
       return
     }
-    const closeLoop = closed || (store.lineKind.value === 'terrain' && store.filled.value)
+    const draft = [...vertices]
+    const kind = store.lineKind.value
+    const isFilled = store.filled.value
+    const closeLoop = closed || (kind === 'terrain' && isFilled)
     const layer = draftLayer ?? store.layer.value
     const result = await store.perform(async instance => {
       const { nextId, revision } = instance.getInfo()
@@ -1137,10 +1266,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       const insertionCells = new Map<string, { point: Point; id: number }[]>()
       const insertionTolerance = 0.001
       const insertionCellSize = 2 * insertionTolerance
-      for (let i = 0; i < vertices.length; i++) {
-        const vertex = vertices[i]
-        const station = store.lineKind.value === 'rail' && !vertex.ordinary
-        const direction = vertex.direction ?? vertexDirection(vertex.point, vertices[1].point)
+      for (let i = 0; i < draft.length; i++) {
+        const vertex = draft[i]
+        const station = kind === 'rail' && !vertex.ordinary
+        const direction = vertex.direction ?? vertexDirection(vertex.point, draft[1].point)
         if (vertex.id !== undefined) {
           const current = vertex.revision !== revision && instance.get({ collection: 'nodes', id: vertex.id })
           if (vertex.revision !== revision && (!current || !current.position || distance(vertex.point, current.position) > 0.001)) {
@@ -1149,7 +1278,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
           nodeIds.push(vertex.id)
           continue
         }
-        if (i > 0 && !vertex.insertion && distance(vertex.point, vertices[0].point) < 0.001) {
+        if (i > 0 && !vertex.insertion && distance(vertex.point, draft[0].point) < 0.001) {
           nodeIds.push(nodeIds[0])
           continue
         }
@@ -1201,16 +1330,16 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         for (const { id, after } of items) commands.push({ op: 'insertPathNode', path, node: id, index: after + 1 })
       }
       const pathId = id++
-      const base = vertices[1].geometry!
+      const base = draft[1].geometry!
       commands.push({ op: 'put', collection: 'paths', value: {
-        id: pathId, nodeIds, color: store.color.value, kind: store.lineKind.value, mapLayerId: layer,
-        ...(store.lineKind.value !== 'terrain' ? { styleId: store.drawingLineStyle.value } : {}),
-        name: t(store.lineKind.value === 'rail' ? '新线路' : '未命名'),
-        ...(store.lineKind.value === 'terrain' ? { filled: store.filled.value } : {}),
+        id: pathId, nodeIds, color: store.color.value, kind, mapLayerId: layer,
+        ...(kind !== 'terrain' ? { styleId: store.drawingLineStyle.value } : {}),
+        name: t(kind === 'rail' ? '新线路' : '未命名'),
+        ...(kind === 'terrain' ? { filled: isFilled } : {}),
         geometry: base,
       } })
-      const edgeGeometries = vertices.slice(1).map(vertex => vertex.geometry!)
-      if (nodeIds.length === vertices.length + 1) edgeGeometries.push(closingGeometry ?? base)
+      const edgeGeometries = draft.slice(1).map(vertex => vertex.geometry!)
+      if (nodeIds.length === draft.length + 1) edgeGeometries.push(closingGeometry ?? base)
       let start = 0
       while (start < edgeGeometries.length) {
         const geometry = edgeGeometries[start]
@@ -1271,6 +1400,16 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       if (!input.additive) store.select([])
       return
     }
+    // Overlapping labels can tie in the SDK hit order. Keep a selected note
+    // editable on a plain click without changing drag or multi-select priority.
+    const selectedNote = store.primary.value
+    if (!input.additive && !store.inline.value && target.collection === 'annotations' &&
+        selectedNote?.collection === 'annotations' && !sameObject(selectedNote, target) &&
+        map.get(selectedNote)?.kind === 'note' && !store.isLocked(selectedNote) &&
+        map.inspect({ op: 'hitCandidates', point: input.point, touch: input.touch })
+          .some(candidate => sameObject(candidate, selectedNote))) {
+      target = selectedNote
+    }
     const targets = store.selectionMembers(target)
     if (input.additive) {
       store.toggleSelection(targets)
@@ -1294,8 +1433,8 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       const item = map.get(target)
       if (item?.kind === 'note') {
         const pos = positioned(item.position)
-        // Open inline editor when clicking below the note header bar (36px in world/screen)
-        if (!pos || worldPoint[1] >= pos[1] + 28 / Math.max(store.view.value.zoom, 0.25)) {
+        // Open inline editor when clicking below the note header bar (36 world units)
+        if (!pos || worldPoint[1] >= pos[1] + 36) {
           store.editInline(target)
         } else {
           store.floating.value = { point: worldPoint, target }
@@ -1594,6 +1733,28 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     return position
   }
 
+  let measuredLabel = ''
+  let labelWidth = 0
+  function extensionBounds(): Bounds[] {
+    if (store.view.value.zoom < store.canvasPreferences.value.precisionZoom) return []
+    refreshSelection()
+    if (!handles.length) return []
+    const label = t('拖动延长')
+    if (label !== measuredLabel) {
+      const ctx = canvas.getContext('2d')!
+      ctx.save()
+      ctx.font = markerLabelFont
+      labelWidth = Math.ceil(ctx.measureText(label).width)
+      ctx.restore()
+      measuredLabel = label
+    }
+    // Allow a 44px touch target and the label drawn above and to its right.
+    return handles.map(handle => {
+      const [x, y] = handlePosition(handle).screen
+      return [x - 22, y - 30, x + 20 + labelWidth, y + 22]
+    })
+  }
+
   function extensionCandidate(gesture: Drag, input: Pointer) {
     const handle = gesture.handle!
     const geometry = gesture.extensionGeometry ?? { kind: 'auto' as const }
@@ -1680,8 +1841,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     const world = translate(original, shift)
     let result: SnapResult
     if (gesture.multi || path !== undefined) {
-      result = snap(input, { point: world, anchor: input.force ? original : undefined,
-        excludeNodes: gesture.groupNodes, excludePaths: gesture.groupPaths })
+      const largeGroup = gesture.multi && ((gesture.groupNodes?.length ?? 0) + (gesture.groupPaths?.length ?? 0) > 512)
+      result = snap(input, largeGroup
+        ? { point: world, anchor: input.force ? original : undefined, gridOnly: true }
+        : { point: world, anchor: input.force ? original : undefined, excludeNodes: gesture.groupNodes, excludePaths: gesture.groupPaths })
     } else {
       const nodeId = gesture.target?.collection === 'nodes' ? gesture.target.id : undefined
       if (nodeId !== undefined && !gesture.anchors) {
@@ -1982,11 +2145,11 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
 
   function down(event: PointerEvent) {
     invalidateCanvasRect()
-    clearTextPreview()
+    if (!store.inline.value?.note) clearTextPreview()
     pendingPointer = undefined
     if (nudge) commitNudge()
     if (event.button === 1) {
-      if (drag || selectionPan || secondary) { event.stopImmediatePropagation(); return }
+      if (drag || selectionPan || secondary || panPointer !== undefined) { event.stopImmediatePropagation(); return }
       middle = event.pointerId
       hoverPoint = undefined
       surface.style.cursor = 'grabbing'
@@ -1995,7 +2158,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       return
     }
     if (event.button === 2 && store.editing.value) {
-      if (drag || selectionPan || middle !== undefined) { event.stopImmediatePropagation(); return }
+      if (drag || selectionPan || middle !== undefined || panPointer !== undefined) { event.stopImmediatePropagation(); return }
       secondary = { id: event.pointerId, start: local(event), moved: false }
       hoverPoint = undefined
       overlay.invalidate()
@@ -2008,7 +2171,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       cancelGesture()
       return
     }
-    if (event.button !== 0 || !store.editing.value || temporaryPan || middle !== undefined || secondary || store.busy.value) return
+    if (event.button !== 0 || !store.editing.value || temporaryPan || middle !== undefined || secondary || drag || selectionPan || panPointer !== undefined || store.busy.value) return
     if (store.tool.value === 'pan') {
       panPointer = event.pointerId
       surface.focus({ preventScroll: true })
@@ -2105,28 +2268,17 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     captureMouse(event)
     store.setInteracting(true)
     const startWorld = mode === 'shape' ? snap(input).point : worldAtCursor
-    const unlockedSelection = multi && !clickOnly ? store.selection.value.filter(item => !store.isLocked(item)) : []
-    const dragMulti = !clickOnly && multi && unlockedSelection.length > 0
-    const groupNodes = dragMulti ? unlockedSelection.filter(item => item.collection === 'nodes').map(item => item.id) : undefined
-    const groupPaths = dragMulti ? unlockedSelection.filter(item => item.collection === 'paths').map(item => item.id) : undefined
-    let groupAnchor = dragMulti && !locked ? positioned(object?.position) : undefined
-    if (dragMulti && !groupAnchor) {
-      for (const item of unlockedSelection) {
-        if (item.collection !== 'nodes' && item.collection !== 'annotations') continue
-        groupAnchor = positioned(map.get(item)?.position)
-        if (groupAnchor) break
-      }
-    }
+    const dragMulti = !clickOnly && multi && store.hasEditableSelection.value
+    const groupAnchor = dragMulti && !locked ? positioned(object?.position) : undefined
     const original = (dragMulti || (target && !locked && !clickOnly && object?.basemap !== true))
       ? dragMulti || filledPath || (target?.collection === 'paths' && store.adjustPath.value === target.id)
         ? groupAnchor ?? startWorld
         : positioned(object?.position)
       : undefined
     const dragTarget = resize ? store.primary.value! : target ?? (multi ? store.selection.value[0] ?? null : null)
-    const previewTargets = (dragMulti ? unlockedSelection : !clickOnly && dragTarget && !store.isLocked(dragTarget) ? [dragTarget] : [])
-      .filter(item => item.collection === 'paths' || item.collection === 'annotations').slice(0, 24)
-    drag = { start: input.point, startWorld, pointer: event.pointerId, target: dragTarget, labelBounds, groupNodes, groupPaths,
-      movable: dragMulti ? unlockedSelection : undefined,
+    const previewTargets = (!dragMulti && !clickOnly && dragTarget && !store.isLocked(dragTarget) &&
+      (dragTarget.collection === 'paths' || dragTarget.collection === 'annotations')) ? [dragTarget] : []
+    drag = { start: input.point, startWorld, pointer: event.pointerId, target: dragTarget, labelBounds,
       filledPath: resize ? adjustFilledPath : filledPath, previewTargets,
       resize: !clickOnly && resize, original, multi: dragMulti, clickOnly,
       additive: input.additive, moved: false, station: !!object && object.station === true }
@@ -2165,6 +2317,21 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         store.select([drag.target])
       }
       drag.moved = true
+      if (drag.multi && !drag.movable) {
+        const unlockedSelection = store.selection.value.filter(item => !store.isLocked(item))
+        drag.movable = unlockedSelection
+        drag.groupNodes = unlockedSelection.filter(item => item.collection === 'nodes').map(item => item.id)
+        drag.groupPaths = unlockedSelection.filter(item => item.collection === 'paths').map(item => item.id)
+        drag.previewTargets = unlockedSelection
+          .filter(item => item.collection === 'paths' || item.collection === 'annotations').slice(0, 24)
+        if (drag.original === drag.startWorld) {
+          for (const item of unlockedSelection) {
+            if (item.collection !== 'nodes' && item.collection !== 'annotations') continue
+            const anchor = positioned(map.get(item)?.position)
+            if (anchor) { drag.original = anchor; break }
+          }
+        }
+      }
       store.floating.value = undefined
       const target = drag.target
       if (store.tool.value === 'select' || drag.multi) {
@@ -2336,11 +2503,13 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   surface.addEventListener('pointercancel', cancelPointer, { signal })
   surface.addEventListener('lostpointercapture', event => {
     if (event.pointerType === 'touch' && !touches.has(event.pointerId)) return
-    if (event.pointerType !== 'touch' && mouseEdit === undefined && middle === undefined && !selectionPan) return
+    if (event.pointerType !== 'touch' && mouseEdit === undefined && middle === undefined && !selectionPan && panPointer === undefined && !secondary && !drag) return
     if (drag?.handle && mouseEdit === event.pointerId && (event.buttons & 1)) {
       // A right-click can release capture even while the extension button is held.
-      surface.setPointerCapture(event.pointerId)
-      if (surface.hasPointerCapture(event.pointerId)) return
+      try {
+        surface.setPointerCapture(event.pointerId)
+        if (surface.hasPointerCapture(event.pointerId)) return
+      } catch { /* fall through to cancelPointer */ }
     }
     cancelPointer(event)
   }, { signal })
@@ -2417,6 +2586,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   window.addEventListener('keydown', updateSnapModifier, { signal })
   window.addEventListener('keyup', updateSnapModifier, { signal })
   surface.addEventListener('keydown', event => {
+    if (event.isComposing || event.defaultPrevented) return
     if (['r', 'tab'].includes(event.key.toLowerCase()) &&
         !event.ctrlKey && !event.metaKey && !event.altKey && turnExtension()) {
       event.preventDefault()
@@ -2458,7 +2628,8 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
   window.addEventListener('keydown', event => {
     if (event.composedPath().some(target => target instanceof HTMLElement &&
       target.matches('button, a[href], summary, input, textarea, select, [contenteditable], [role=dialog], [role=menuitem], [role=option]'))) return
-    if (!store.editing.value || store.loading.value || event.defaultPrevented || hasModalDialog()) return
+    if (!store.editing.value || store.loading.value || event.defaultPrevented || event.isComposing || hasModalDialog()) return
+    if (event.repeat && (event.key === 'Escape' || event.key === 'Enter')) return
     const tool = store.tool.value
     const direction = nudgeDirections[event.key]
     if (direction && !event.ctrlKey && !event.metaKey && !event.altKey && !drag && !selectionPan && !temporaryPan &&
@@ -2480,7 +2651,7 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
         return
       }
     }
-    if (event.code === 'Space' && !temporaryPan && !event.ctrlKey && !event.metaKey) {
+    if (event.code === 'Space' && !event.altKey && !temporaryPan && !event.ctrlKey && !event.metaKey) {
       temporaryPan = true
       stopSelectionPan()
       cancelGesture()
@@ -2605,7 +2776,10 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       }
       overlay.invalidate()
     }, { immediate: true }),
-    watch([store.inline, store.propertyTextPreview], () => { textPreview(); overlay.invalidate() }, { flush: 'sync' }),
+    // A note owns its text locally until commit. Only its target affects the canvas.
+    watch(() => store.inline.value?.note ? store.inline.value.target : undefined, invalidateSelection),
+    watch([() => store.inline.value?.note ? store.inline.value.target : store.inline.value, () => store.propertyTextPreview.value],
+      () => { textPreview(); overlay.invalidate() }, { flush: 'sync' }),
     watch(store.propertyLabelOffsetPreview, () => { labelOffsetPreview(); overlay.invalidate() }, { flush: 'sync' }),
     watch(store.editing, value => {
       if (!value) { clearTextPreview(); clearLabelOffsetPreview() }
@@ -2628,12 +2802,13 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
       if (!value && brushSource) { brushSource = undefined; brushGeometry = undefined; overlay.invalidate() }
     }),
   ]
-  return () => {
+  function destroy() {
     events.abort()
     rectObserver.disconnect()
     colorObserver.disconnect()
     clearTimeout(zoomSettleTimer)
-    clearTextPreview()
+    try { clearTextPreview() } catch { /* map already destroyed */ }
+    try { clearLabelOffsetPreview() } catch { /* map already destroyed */ }
     releaseEdit()
     if (drag?.staged || nudge?.staged) { try { map.setEditorDragTarget() } catch { /* map already destroyed */ } }
     store.setInteracting(false)
@@ -2647,4 +2822,5 @@ export function bindCanvas(map: RailMap, canvas: HTMLCanvasElement, store: Edito
     store.undoDrawingPoint.value = undefined
     overlay.destroy()
   }
+  return { destroy, extensionBounds }
 }

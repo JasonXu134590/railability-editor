@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { VlAccordion, VlBadge, VlButton, VlEmptyState, VlIconButton, VlInput, VlPanel, VlSelect } from '@valance-ui/vue'
+import { VlAccordion, VlBadge, VlButton, VlEmptyState, VlIconButton, VlInput, VlPanel, VlSelect } from '@mizauka/valance-ui-vue'
 import type { Entity, JsonObject, ObjectRef, RailMap } from '@railability/editor-sdk'
 import { sameObject, type EditorStore } from '@/core/editorStore'
 import { useConfirmation } from '@/core/confirmation'

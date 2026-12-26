@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlButton, VlCard, VlEmptyState, VlInput, VlPagination, VlScrollArea, VlSwitch } from '@valance-ui/vue'
+import { VlButton, VlCard, VlEmptyState, VlInput, VlPagination, VlScrollArea, VlSwitch } from '@mizauka/valance-ui-vue'
 import type { ToolboxField } from '@/core/toolboxWorker'
 import { t } from '@/core/i18n'
 

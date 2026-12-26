@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlAccordion, VlAlert, VlBadge, VlButton } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlBadge, VlButton } from '@mizauka/valance-ui-vue'
 import { computed, ref, watch, shallowRef, onBeforeUnmount } from 'vue'
 import type { EditorStore } from '@/core/editorStore'
 import type { useStationAppearance } from '@/composables/useStationAppearance'

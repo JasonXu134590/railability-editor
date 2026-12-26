@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import BuiltinIconLibrary from './BuiltinIconLibrary.vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { VlButton, VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSheet, type IconName } from '@valance-ui/vue'
+import { VlButton, VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlPanel, VlSelect, VlSheet, type IconName } from '@mizauka/valance-ui-vue'
 import type { Collection, EditorQueryResults, Entity, JsonObject, ObjectRef } from '@railability/editor-sdk'
 import { objectKey, type EditorStore } from '@/core/editorStore'
 import { objectLabel } from '@/core/labels'

@@ -406,6 +406,7 @@ test.describe('bug regression', () => {
   test('an oversized style package clears the previous import preview', async ({ page }) => {
     await start(page)
     const { dialog, input, apply } = await openStylePreview(page)
+    await expect(dialog.getByTestId('local-style-package-warning')).toBeVisible()
     await expect(apply).toBeEnabled()
     await input.setInputFiles({ name: 'oversized.rails', mimeType: 'application/json', buffer: Buffer.alloc(16 * 1024 * 1024 + 1) })
     await expect(dialog.getByRole('alert')).toContainText('样式包不能超过 16 MiB')
@@ -646,6 +647,7 @@ test('default map renders with the Rail Blue palette', async ({ page }) => {
   page.on('pageerror', error => errors.push(error))
   await start(page)
   await expect(titleInput(page)).toHaveValue('未命名线路图')
+  await expect(page.locator('.vl-titlebar.top-bar')).toHaveCSS('border-bottom-color', 'rgb(225, 228, 231)')
   await expect.poll(() => canvas(page).evaluate(host => {
     const root = host.querySelector('.railability-map')?.shadowRoot
     return [...(root?.querySelectorAll('canvas') ?? [])].some(canvas => {
@@ -841,6 +843,7 @@ test('whole-map PNG and SVG exports crop to off-center visible content', async (
   await button(page, '1×').click()
   const pngDownload = page.waitForEvent('download')
   await button(page, '导出 PNG').click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const png = await readFile((await (await pngDownload).path())!)
   const width = png.readUInt32BE(16)
   const height = png.readUInt32BE(20)
@@ -875,8 +878,10 @@ test('whole-map PNG and SVG exports crop to off-center visible content', async (
   const commands = page.getByPlaceholder('搜索编辑命令')
   await commands.fill('导出 SVG')
   await commands.press('Enter')
+  const svgDialog = page.getByRole('dialog', { name: '导出 SVG' })
+  await svgDialog.getByRole('checkbox', { name: /我已阅读并同意《导出版权与免责声明》/ }).click()
   const svgDownload = page.waitForEvent('download')
-  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  await svgDialog.getByRole('button', { name: '导出', exact: true }).click()
   const svg = await readFile((await (await svgDownload).path())!, 'utf8')
   expect(svg).toContain(`viewBox="0 0 ${width} ${height}"`)
   expect(svg).toContain('Map title')
@@ -905,6 +910,7 @@ test('oversize PNG export keeps the requested resolution, basemap, line seams an
   await page.getByRole('switch', { name: '包含图例' }).click()
   const pending = page.waitForEvent('download')
   await button(page, '导出 PNG').click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const png = await readFile((await (await pending).path())!)
   const width = png.readUInt32BE(16)
   const height = png.readUInt32BE(20)
@@ -949,6 +955,7 @@ test('PNG retries with tiles if the browser rejects native Canvas encoding', asy
   await multiplier.fill('0.5')
   const download = page.waitForEvent('download')
   await button(page, '导出 PNG').click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   expect((await readFile((await (await download).path())!)).subarray(1, 4).toString()).toBe('PNG')
 })
 
@@ -962,8 +969,15 @@ test('experimental PNG export uses the current 2.5D camera', async ({ page }) =>
   })
   async function pngDimensions() {
     await button(page, '导出').click()
+    const exportDialog = page.getByRole('dialog', { name: '导出' })
+    const checkbox = exportDialog.getByRole('checkbox', { name: /我已阅读并同意《导出版权与免责声明》/ })
+    const hasCheckbox = await checkbox.isVisible()
+    if (hasCheckbox) await checkbox.click()
     const download = page.waitForEvent('download')
     await button(page, '导出 PNG').click()
+    if (!hasCheckbox) {
+      await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
+    }
     const bytes = await readFile((await (await download).path())!)
     return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)]
   }
@@ -1055,6 +1069,7 @@ test('the canvas and minimap follow the system theme without editing the map', a
   await button(page, '导出').press('Enter', { delay: 45 })
   const exported = page.waitForEvent('download')
   await button(page, '导出 PNG').press('Enter', { delay: 45 })
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const png = await readFile((await (await exported).path())!)
   const pixel = await page.evaluate(async bytes => {
     const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }))
@@ -1346,6 +1361,22 @@ test('moving the pointer over empty space preserves the painted selection', asyn
   await expect.poll(clears).toBeGreaterThan(before)
 })
 
+test('the minimap close button stays anchored while pressed', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await start(page)
+  await page.locator('.stage-bottom-bar').getByRole('button', { name: '小地图' }).click()
+  const close = button(page, '关闭小地图')
+  await close.hover()
+  await page.mouse.down()
+  await expect(close).toHaveClass(/is-pressed/)
+  const panel = (await page.locator('.minimap-shell').boundingBox())!
+  const pressed = (await close.boundingBox())!
+  expect(pressed.x).toBeGreaterThan(panel.x + panel.width - 40)
+  expect(pressed.y).toBeLessThan(panel.y + 20)
+  await page.mouse.up()
+  await expect(page.locator('.minimap-shell')).toBeHidden()
+})
+
 test('the minimap reuses its canvas across text edits, undo and closing', async ({ page }) => {
   await page.addInitScript(() => {
     const fill = CanvasRenderingContext2D.prototype.fillRect
@@ -1539,6 +1570,54 @@ for (const rotation of [0, 32]) {
       expect(d[0] - c[0]).toBeCloseTo(b[0] - a[0], 6)
     }
     await marks.dispose()
+  })
+}
+
+for (const mobile of [false, true]) {
+  test(`selection toolbar clears both vertical extension handles and labels on ${mobile ? 'mobile' : 'desktop'}`, async ({ browser }) => {
+    const page = await browser.newPage({
+      viewport: { width: mobile ? 390 : 1440, height: 800 },
+      isMobile: mobile, hasTouch: mobile, locale: 'zh-CN', reducedMotion: 'reduce',
+    })
+    try {
+      await start(page)
+      await openCanvasFixture(page, '竖向线路延长', {
+        nodes: [{ id: 1, position: [0, -40] }, { id: 2, position: [0, 40] }],
+        paths: [{ id: 3, nodeIds: [1, 2], geometry: { kind: 'polyline' } }],
+      })
+      await button(page, '缩放比例').click()
+      await expect(page.locator('.zoom-readout')).toHaveText('100%')
+      const center = await position(page, .5, .5)
+      if (mobile) await page.touchscreen.tap(center.x, center.y)
+      else await page.mouse.click(center.x, center.y)
+      const actions = page.locator('.floating-path-tools')
+      await expect(actions).toBeVisible()
+      // At 100%, the handle is 58px beyond the endpoint.
+      const handleY = center.y + 40 + 58
+      const checkClearance = async (y: number) => {
+        const box = (await actions.boundingBox())!
+        expect(box.y >= y + 20 || box.y + box.height <= y - 24 ||
+          box.x >= center.x + 60 || box.x + box.width <= center.x - 20).toBe(true)
+      }
+      await checkClearance(center.y - 98)
+      await checkClearance(handleY)
+      if (mobile) {
+        const cdp = await page.context().newCDPSession(page)
+        const touch = (y: number) => [{ x: center.x, y, id: 0 }]
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touch(handleY) })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: touch(center.y + 160) })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      } else {
+        await page.mouse.click(center.x, center.y + 40)
+        await expect(actions.getByRole('button', { name: '转为车站' })).toBeVisible()
+        await checkClearance(handleY)
+        await page.mouse.move(center.x, handleY)
+        await page.mouse.down()
+        await page.mouse.move(center.x, center.y + 160, { steps: 5 })
+        await page.mouse.up()
+      }
+      await expect(undo(page)).toBeEnabled()
+    } finally { await page.close() }
   })
 }
 
@@ -1994,6 +2073,23 @@ test('desktop panel switches preserve canvas size and respect reduced motion', a
   expect(await canvas(page).boundingBox()).toEqual(before)
 })
 
+test('undo and redo keep circular backgrounds while hovered and pressed', async ({ page }) => {
+  await start(page)
+  await completedDrawing(page)
+  for (const action of [undo(page), redo(page)]) {
+    await expect(action).toBeEnabled()
+    const visual = action.locator('.vl-icon-btn-visual')
+    const radius = await action.evaluate(el => getComputedStyle(el).borderTopLeftRadius)
+    await action.hover()
+    await expect(visual).toHaveCSS('border-top-left-radius', radius)
+    await page.mouse.down()
+    await expect(visual).toHaveCSS('border-top-left-radius', radius)
+    await page.mouse.up()
+    await page.mouse.move(1, 1)
+    await expect(visual).toHaveCSS('border-top-left-radius', radius)
+  }
+})
+
 test('canvas tool groups use round controls and keep snapping available in a narrow stage', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await start(page)
@@ -2003,6 +2099,8 @@ test('canvas tool groups use round controls and keep snapping available in a nar
   expect(await activeTool.evaluate(element => getComputedStyle(element, '::before').content)).toBe('none')
   expect(await activeTool.evaluate(element => parseFloat(getComputedStyle(element).borderTopLeftRadius) * 2))
     .toBe((await activeTool.boundingBox())!.height)
+  const visual = await activeTool.locator('.vl-icon-btn-visual').boundingBox()
+  expect(visual!.width).toBe(visual!.height)
   const undoShape = await undo(page).evaluate(element => {
     const { width, height } = element.getBoundingClientRect()
     return { width, height, radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) }
@@ -2203,7 +2301,8 @@ test('mobile opens with a light canvas and desktop tool styling after upgrading 
     const tools = page.locator('.editor-mobile-dock').getByRole('button', { name: '工具', exact: true })
     await tools.tap()
     const draw = page.locator('.mobile-tool-grid').getByRole('button', { name: '绘线' })
-    await expect(draw).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    // Valance's color-mix() serializes transparent black in the sRGB color space.
+    await expect(draw).toHaveCSS('background-color', /^(?:rgba\(0, 0, 0, 0\)|color\(srgb 0 0 0 \/ 0\))$/)
     await draw.tap()
     await tools.tap()
     await expect(draw).toHaveAttribute('aria-pressed', 'true')
@@ -2671,6 +2770,60 @@ test('an outside touch dismisses the drawing menu and leaves the draft in progre
   } finally { await context.close() }
 })
 
+test('editing note text stays on the paper without repainting the map', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await start(page)
+  await openCanvasFixture(page, '注释输入测试', { nodes: [], paths: [] })
+  const p = await position(page, .48, .36)
+  await page.mouse.click(p.x, p.y, { button: 'right' })
+  await menu(page, '添加注释').click()
+  const card = page.locator('.note-card')
+  const field = card.getByRole('textbox', { name: '注释' })
+  await expect(field).toBeFocused()
+  const rect = (await card.boundingBox())!
+  expect(Math.abs(rect.x - p.x)).toBeLessThan(2)
+  expect(Math.abs(rect.y - p.y)).toBeLessThan(2)
+  await expect(card.locator('.vl-textarea-box')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const paints = await page.evaluateHandle(() => {
+    const state = { drafts: 0, edges: 0, clears: 0 }
+    const ctx = CanvasRenderingContext2D.prototype
+    const text = ctx.fillText
+    const stroke = ctx.stroke
+    const clear = ctx.clearRect
+    ctx.clearRect = function (...args) {
+      if (this.canvas.id === 'mapCanvas') state.clears++
+      clear.apply(this, args)
+    }
+    const edge = getComputedStyle(document.documentElement).getPropertyValue('--note-edge').trim().toLowerCase()
+    ctx.fillText = function (...args) {
+      if (args[0].startsWith('NoteDraft')) state.drafts++
+      text.apply(this, args)
+    }
+    ctx.stroke = function (...args: [Path2D?]) {
+      if (this.strokeStyle === edge) state.edges++
+      Reflect.apply(stroke, this, args)
+    }
+    return state
+  })
+  await field.pressSequentially('NoteDraft123')
+  await field.press('Enter')
+  await page.keyboard.insertText('第二行')
+  await expect(field).toHaveValue('NoteDraft123\n第二行')
+  expect(await paints.evaluate(state => state.drafts)).toBe(0)
+  expect(await paints.evaluate(state => state.clears)).toBe(0)
+  await field.press('Control+Enter')
+  await expect(card).toHaveCount(0)
+  await expect.poll(() => paints.evaluate(state => state.edges)).toBeGreaterThanOrEqual(2)
+  await expect.poll(() => paints.evaluate(state => state.drafts)).toBeGreaterThan(0)
+  await page.mouse.click(p.x + 24, p.y + 48)
+  await expect(field).toHaveValue('NoteDraft123\n第二行')
+  await field.fill('放弃修改')
+  await field.press('Escape')
+  await expect(card).toHaveCount(0)
+  await page.mouse.click(p.x + 24, p.y + 48)
+  await expect(field).toHaveValue('NoteDraft123\n第二行')
+})
+
 test('right click note is editable, deletable and hidden in browse', async ({ page }) => {
   await start(page)
   const p = await position(page, .65, .36)
@@ -2754,6 +2907,20 @@ test('station creation offers existing styles without a draft editor', async ({ 
   await expect(undo(page)).toBeDisabled()
 })
 
+test('file menu clears its hover highlight when the pointer leaves', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await start(page)
+  await button(page, '文件').click()
+  const dropdown = page.locator('.top-bar .vl-dropdown-menu')
+  const item = dropdown.getByRole('menuitem').first()
+  const highlight = dropdown.locator('.vl-dropdown-hover-pill')
+  await item.hover()
+  await expect(highlight).toBeVisible()
+  await expect(item).toHaveCSS('animation-name', 'none')
+  await page.mouse.move(1, 1)
+  await expect(highlight).toBeHidden()
+})
+
 test('workspace mode keeps the selected color block distinct from keyboard focus', async ({ page }) => {
   await start(page)
   const selectedBackground = await page.evaluate(() => {
@@ -2771,6 +2938,8 @@ test('workspace mode keeps the selected color block distinct from keyboard focus
   const browse = list.getByRole('option', { name: '浏览模式' })
   await expect(selected).toHaveAttribute('aria-selected', 'true')
   await expect(selected.locator('.vl-opt-check')).toBeHidden()
+  const band = list.locator('.vl-select-hover-band')
+  await expect(band).toHaveCSS('border-radius', await selected.evaluate(el => getComputedStyle(el).borderRadius))
   await expect(selected).toHaveCSS('background-color', selectedBackground)
   await expect(browse).toHaveCSS('border-top-left-radius', '0px')
   expect(await selected.evaluate(element => parseFloat(getComputedStyle(element).borderTopLeftRadius)))
@@ -3306,6 +3475,14 @@ test('station properties detach only the chosen line, including on a loop', asyn
   const inspector = page.locator('.inspector-panel')
   const membership = inspector.getByRole('button', { name: /^所属线路/ })
   await membership.click()
+  const section = membership.locator('..')
+  await expect(section.locator('.vl-collapse')).not.toHaveClass(/is-animating/)
+  const gap = await section.evaluate(el => {
+    const header = el.querySelector('.vl-accordion-head')!
+    const firstLine = el.querySelector('.outline-row')!
+    return firstLine.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+  })
+  expect(gap).toBeGreaterThanOrEqual(0)
   const detach = inspector.getByRole('button', { name: '从 环线 脱离' })
   await expect(detach).toHaveCount(1)
   await expect(inspector.getByRole('button', { name: '从 支线 脱离' })).toBeVisible()
@@ -3544,8 +3721,10 @@ test('multiline primary station names keep independent secondary labels clear in
   const commands = page.getByPlaceholder('搜索编辑命令')
   await commands.fill('导出 SVG')
   await commands.press('Enter')
+  const svgDialog = page.getByRole('dialog', { name: '导出 SVG' })
   const download = page.waitForEvent('download')
-  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  await svgDialog.getByRole('button', { name: '导出', exact: true }).click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const svg = await readFile((await (await download).path())!, 'utf8')
   const gap = await page.evaluate(source => {
     const parsed = new DOMParser().parseFromString(source, 'image/svg+xml')
@@ -4539,17 +4718,6 @@ test('a line can select its stations and be isolated without changing the docume
   await expect.poll(() => colorAt(scene, upper, red)).toBe(true)
   await expect.poll(() => colorAt(scene, lower, blue)).toBe(true)
   await page.mouse.click(upper.x, upper.y, { button: 'right' })
-  await menu(page, '站名排版').click()
-  const labels = page.locator('.toolbox-panel')
-  await expect(labels.getByText('所选车站 · 2')).toBeVisible()
-  const layout = labels.getByRole('combobox', { name: '排版方式' })
-  await layout.press('Enter', { delay: 45 })
-  await page.getByRole('option', { name: '逐字竖排', exact: true }).click()
-  await labels.getByRole('button', { name: '预览站名排版', exact: true }).click()
-  await expect(labels.getByRole('button', { name: '应用修改', exact: true })).toBeEnabled()
-  await expect(undo(page)).toBeDisabled()
-  await labels.getByRole('button', { name: '取消预览', exact: true }).click()
-  await page.mouse.click(upper.x, upper.y, { button: 'right' })
   await menu(page, '选择线路车站').click()
   await expect(page.locator('.selection-count')).toHaveAttribute('aria-label', '所选对象 · 2')
   await page.mouse.click(upper.x, upper.y, { button: 'right' })
@@ -4653,9 +4821,7 @@ test('box selection opens batch tools and rotates the selected line around its o
   await expect(undo(page)).toBeDisabled()
   await toolbox.getByRole('button', { name: '取消预览', exact: true }).click()
   await expect(toolbox.getByRole('button', { name: '应用修改', exact: true })).toHaveCount(0)
-  await bar.getByRole('button', { name: '站名排版', exact: true }).press('Enter')
-  await expect(toolbox.getByRole('combobox', { name: '排版方式' })).toBeVisible()
-  await expect(toolbox.getByText('所选车站 · 5')).toBeVisible()
+  await expect(bar.getByRole('button', { name: '站名排版', exact: true })).toHaveCount(0)
   await expect(undo(page)).toBeDisabled()
 
   const redBounds = () => canvas(page).evaluate(host => {
@@ -5236,6 +5402,7 @@ test('downloads a multipage vector PDF and loads only the necessary glyph blocks
   await page.screenshot({ path: info.outputPath('print-layout.png') })
   const download = page.waitForEvent('download')
   await dialog.getByRole('button', { name: '下载矢量 PDF' }).click()
+  await page.getByRole('dialog', { name: 'PDF 导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const file = await download
   expect(file.suggestedFilename()).toMatch(/\.pdf$/)
   const result = await readFile((await file.path())!)
@@ -6101,7 +6268,7 @@ test('drawing tools reuse saved legacy colors without editing the map', async ({
   await page.locator('.rail-bar:visible').getByRole('button', { name: '绘线', exact: true }).click()
   const library = page.locator('.field-color-library:visible').first()
   const trigger = library.getByRole('button', { name: '选择颜色' })
-  const collapse = library.locator('.vl-accordion-collapse')
+  const collapse = library.locator('.vl-collapse')
   const heightIsAnimating = () => collapse.evaluate(element => element.getAnimations()
     .some(animation => animation instanceof CSSTransition && animation.transitionProperty === 'grid-template-rows'))
   await trigger.press('Enter')
@@ -7586,6 +7753,15 @@ test('the Copyright tab loads bundled notices on demand and downloads the full t
   await expect(about.getByRole('heading', { name: 'Railability', exact: true })).toBeVisible()
   const repository = about.getByRole('button', { name: '在 GitHub 查看源码', exact: true })
   await expect(repository).toBeInViewport()
+  const visual = repository.locator('.vl-icon-btn-visual')
+  await expect(repository).toHaveCSS('border-top-width', '0px')
+  await expect(visual).toHaveCSS('border-top-width', '1px')
+  await repository.hover()
+  await page.mouse.down()
+  await expect(visual).toHaveCSS('border-top-left-radius', ((await visual.boundingBox())!.height / 2) + 'px')
+  await about.getByRole('heading', { name: 'Railability', exact: true }).hover()
+  await page.mouse.up()
+  await expect(visual).toHaveCSS('border-top-left-radius', '0px')
   const repositoryUrl = 'https://github.com/JasonXu134590/railability-editor'
   await page.context().route(repositoryUrl, route => route.fulfill({ status: 200, body: 'Railability Editor' }))
   const [repositoryPage] = await Promise.all([page.context().waitForEvent('page'), repository.press('Enter')])
@@ -8021,8 +8197,10 @@ test('station scope inherits the default on canvas, in the inspector and SVG exp
   const commands = page.getByPlaceholder('搜索编辑命令')
   await commands.fill('导出 SVG')
   await commands.press('Enter')
+  const svgDialog = page.getByRole('dialog', { name: '导出 SVG' })
   const download = page.waitForEvent('download')
-  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  await svgDialog.getByRole('button', { name: '导出', exact: true }).click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   const svg = await readFile((await (await download).path())!, 'utf8')
   expect(svg.toLowerCase()).toContain('#c71962')
 })
@@ -8576,8 +8754,10 @@ test('station typography binds a custom choice to both labels and resets individ
   const commands = page.getByPlaceholder('搜索编辑命令')
   await commands.fill('导出 SVG')
   await commands.press('Enter')
+  const svgDialog = page.getByRole('dialog', { name: '导出 SVG' })
   const download = page.waitForEvent('download')
-  await page.getByRole('dialog', { name: '导出 SVG' }).getByRole('button', { name: '导出', exact: true }).click()
+  await svgDialog.getByRole('button', { name: '导出', exact: true }).click()
+  await page.getByRole('dialog', { name: '导出版权与免责声明' }).getByRole('button', { name: '我已阅读并同意，继续导出' }).click()
   expect((await readFile((await (await download).path())!, 'utf8')).toLowerCase()).toContain('#ae1524')
 })
 

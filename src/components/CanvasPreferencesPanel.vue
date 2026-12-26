@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { supportsInteractiveRefresh } from '@railability/editor-sdk'
-import { VlAccordion, VlButton, VlDivider, VlInput, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAccordion, VlButton, VlDivider, VlInput, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import { defaultCanvasPreferences, performanceLabels, rasterScales, type CanvasPreferences, type PerformanceMode, type RasterScale } from '@/core/canvasPreferences'
 import type { EditorStore } from '@/core/editorStore'
 import { t } from '@/core/i18n'

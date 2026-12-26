@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { nextTick, ref, watch } from 'vue'
-import { VlAccordion, VlAlert, VlButton, VlIconButton, VlInput, VlScrollArea, VlSegmentedControl, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlButton, VlIconButton, VlInput, VlScrollArea, VlSegmentedControl, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import AboutLicenses from './AboutLicenses.vue'
@@ -97,7 +98,7 @@ function entries(entry: Record<string, unknown>): string[] {
             <span class="about-repository-mark" aria-hidden="true"></span>
           </VlIconButton>
         </div>
-        <VlSegmentedControl v-model="tab" full-width size="sm" surface="activity" :aria-label="t('关于')"
+        <VlSegmentedControl v-segment-accessibility v-model="tab" full-width size="sm" surface="activity" :aria-label="t('关于')"
           :options="[{ value: 'settings', label: t('偏好设置') }, { value: 'log', label: t('更新日志') }, { value: 'license', label: t('版权') }]" />
       </div>
       <VlScrollArea ref="scrollArea" class="editor-dialog-scroll about-scroll">
@@ -157,10 +158,11 @@ function entries(entry: Record<string, unknown>): string[] {
 .about-brand-meta { display: block; color: var(--text-secondary); font-size: var(--ui-font-sm); overflow-wrap: anywhere; }
 .about-repository.vl-icon-btn {
   justify-self: end;
+}
+.about-repository :deep(.vl-icon-btn-visual) {
   border: 1px solid var(--divider-hairline);
 }
-.about-repository.vl-icon-btn:not(:disabled):hover,
-.about-repository.vl-icon-btn:focus-visible {
+.about-repository:is(:hover, :focus-visible, :active) :deep(.vl-icon-btn-visual) {
   border-color: var(--divider-strong);
 }
 .about-repository-mark {

@@ -10,7 +10,7 @@ import StationStylePicker from './station-style/StationStylePicker.vue'
 import ColorLibrary from './ColorLibrary.vue'
 import { updateColor } from '@/core/colorLibrary'
 import { computed, defineAsyncComponent, onBeforeUnmount, shallowRef, ref, watch } from 'vue'
-import { VlAccordion, VlAlert, VlBadge, VlButton, VlCard, VlDropdown, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlScrollArea, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlBadge, VlButton, VlCard, VlDropdown, VlEmptyState, VlIconButton, VlInput, VlPagination, VlPanel, VlScrollArea, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import EditorTextarea from './EditorTextarea.vue'
 import type { Annotation, Collection, Command, EditorField, EditorInspector, JsonObject, JsonValue, MapNode, MapPath, ObjectRef, PathOverride, PresentationField, RailMap, StationImpact, StyleReference } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
@@ -272,7 +272,8 @@ const placement = computed(() => {
   const item = station.value
   if (!item || (item.labelLayout && item.labelLayout.alignToStation !== true)) return
   const anchor = Array.isArray(item.anchor) ? item.anchor
-    : item.labelLayout ? item.labelOffset?.map(value => Math.abs(value) < 1e-4 ? 0 : Math.sign(value)) ?? [0, 0] : undefined
+    : Array.isArray(item.labelOffset) ? item.labelOffset.map(value => Math.abs(value) < 1e-4 ? 0 : Math.sign(value))
+    : item.labelLayout ? [0, 0] : undefined
   return positions.find(([, , x, y]) => anchor?.[0] === x && anchor[1] === y)?.[0]
 })
 
@@ -410,8 +411,11 @@ function sharedStationFieldValue(field: 'stationStyleId' | 'clusterStyleId'): St
 }
 
 const currentStationStyleValue = computed<StyleChoice>(() => {
-  if (styleField.value === 'stationStyleId' && (station.value || multiStationSelection.value)) {
-    return sharedStationFieldValue('stationStyleId')
+  if (styleField.value === 'stationStyleId') {
+    if (station.value || multiStationSelection.value) return sharedStationFieldValue('stationStyleId')
+    if (primary.value?.collection === 'interchanges' && switchTargets.value.length > 0) {
+      return sharedStationFieldValue(isExplicitCluster.value ? 'clusterStyleId' : 'stationStyleId')
+    }
   }
   return (object.value?.[styleField.value ?? 'styleId'] as StyleReference | 'inherit' | undefined) ?? -1
 })
@@ -494,7 +498,8 @@ async function assignStyle(value: StyleChoice) {
     }
     if (field === 'stationStyleId' && (batch || target?.collection === 'nodes' || (target?.collection === 'interchanges' && switchTargets.value.length))) {
       const ids = batch?.map(r => r.id) ?? (target?.collection === 'nodes' ? [target.id] : switchTargets.value.map(r => r.id))
-      await switchStationStyle(instance, ids, value === -1 || value === 'inherit' ? null : value)
+      const asCluster = !batch && target?.collection === 'interchanges' && isExplicitCluster.value
+      await switchStationStyle(instance, ids, value === -1 || value === 'inherit' ? null : value, asCluster)
       return
     }
     if (!target) return

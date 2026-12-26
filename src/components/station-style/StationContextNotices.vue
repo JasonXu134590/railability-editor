@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { VlAlert } from '@valance-ui/vue'
+import { VlAlert } from '@mizauka/valance-ui-vue'
 import { computed } from 'vue'
 import type { useStationAppearance } from '@/composables/useStationAppearance'
 import { t } from '@/core/i18n'

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { computed } from 'vue'
-import { VlIconButton, VlInput, VlPopover, VlSegmentedControl, VlSelect } from '@valance-ui/vue'
+import { VlIconButton, VlInput, VlPopover, VlSegmentedControl, VlSelect } from '@mizauka/valance-ui-vue'
 import ColorLibrary from '@/components/ColorLibrary.vue'
 import { updateColor } from '@/core/colorLibrary'
 import { t } from '@/core/i18n'
@@ -47,7 +48,7 @@ function onPick(hex: string, close?: () => void) {
     <template v-if="hasModes">
       <div v-if="useSegmented" class="style-field-group">
         <span class="style-field-label">{{ label }}</span>
-        <VlSegmentedControl
+        <VlSegmentedControl v-segment-accessibility
           :model-value="mode"
           size="sm"
           full-width

@@ -21,7 +21,7 @@ npm run dev
 
 `npm ci` 会安装 `package-lock.json` 锁定的依赖，其中 `@railability/editor-sdk` 和 `@railability/sdk` 均从 npm 获取。
 
-`vendor/valance-ui-vue` 随仓库分发，含 Next 的轨道蓝配色和分段控件无障碍标签调整。Valance UI 采用 MIT 许可。[上游仓库](https://github.com/Mizauka/ValanceUI) · [许可原文](vendor/valance-ui-vue/LICENSE)
+Valance UI 通过 npm 安装 [@mizauka/valance-ui-vue@alpha](https://www.npmjs.com/package/@mizauka/valance-ui-vue)，采用 MIT 许可。轨道蓝配色由编辑器维护。
 
 ## 常用命令
 
@@ -52,4 +52,4 @@ Valance UI、编辑器 SDK 和字体等第三方内容按各自的许可分发�
 | `public/` | 默认地图、多语言包、图标与更新日志 |
 | `scripts/` | 字体与许可证构建脚本 |
 | `tests/` | Playwright 回归测试与基准脚本 |
-| `vendor/` | Valance UI 包和 PDF 字体资源 |
+| `vendor/` | PDF 字体资源 |

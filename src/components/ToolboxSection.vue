@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { VlButton, VlCard } from '@valance-ui/vue'
+import { VlButton, VlCard } from '@mizauka/valance-ui-vue'
 import { t } from '@/core/i18n'
 import type { ToolboxResponse } from '@/core/toolboxWorker'
 

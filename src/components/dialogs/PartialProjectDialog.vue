@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { VlAlert, VlButton, VlInput, VlProgress, VlSelect, VlSwitch, useToast } from '@valance-ui/vue'
+import { VlAlert, VlButton, VlInput, VlProgress, VlSelect, VlSwitch, useToast } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { RailMap, type DocumentInfo, type JsonObject } from '@railability/editor-sdk'
 import { markRaw } from 'vue'

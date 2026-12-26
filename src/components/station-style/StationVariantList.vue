@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { VlBadge, VlDivider, VlSegmentedControl } from '@valance-ui/vue'
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
+import { VlBadge, VlDivider, VlSegmentedControl } from '@mizauka/valance-ui-vue'
 import { computed } from 'vue'
 import type { useStationAppearance } from '@/composables/useStationAppearance'
 import { t } from '@/core/i18n'
@@ -20,7 +21,7 @@ const differing = computed(() => adaptiveVariants.value.length - editable.value.
         <div v-if="developer" class="style-param-meta">
           <small>{{ v.id }} · {{ t('优先级') }} {{ v.priority ?? 0 }}</small>
         </div>
-        <VlSegmentedControl size="sm" full-width surface="activity" :model-value="variantOverrideMode(v.id)"
+        <VlSegmentedControl v-segment-accessibility size="sm" full-width surface="activity" :model-value="variantOverrideMode(v.id)"
           :aria-label="(variantLabel(v.id)) + ' · ' + t('变体状态')" :options="variantModeOptions"
           :disabled="busy || stationReadOnly"
           @update:model-value="setStationStyleVariant(v.id, $event as 'auto' | 'on' | 'off')" />

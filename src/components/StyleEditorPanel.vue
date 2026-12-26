@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import StyleHatchFields from './StyleHatchFields.vue'
 import StyleEntryView from './style-editor/StyleEntryView.vue'
 import StyleLayerStack from './style-editor/StyleLayerStack.vue'
@@ -8,7 +9,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import {
   VlAccordion, VlAlert, VlBadge, VlButton, VlDivider, VlEmptyState,
   VlInput, VlPagination, VlScrollArea, VlSegmentedControl, VlSelect, VlSlider, VlSwitch,
-} from '@valance-ui/vue'
+} from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import type { Collection, Collections, Command, Entity, JsonObject, JsonValue, ObjectRef, PathStyle } from '@railability/editor-sdk'
 import { sameObject, type EditorStore } from '@/core/editorStore'
@@ -70,14 +71,14 @@ const pathStyles = computed<Collections['pathStyles'][]>(previous => {
   if (!visible) return previous ?? []
   void generation.value
   void store.styleCatalogVersion.value
-  return info.value && map.value ? listAllStyles('pathStyles') : []
+  return !store.loading.value && map.value ? listAllStyles('pathStyles') : []
 })
 
 const stationStyles = computed<Collections['stationStyles'][]>(previous => {
   if (!visible) return previous ?? []
   void generation.value
   void store.styleCatalogVersion.value
-  return info.value && map.value ? listAllStyles('stationStyles') : []
+  return !store.loading.value && map.value ? listAllStyles('stationStyles') : []
 })
 
 const templates = computed(() =>
@@ -211,6 +212,10 @@ const editReferenceRows = computed(() => {
       target, label: label(target),
     })),
   }
+})
+watch([editRefFilter, editRefKind], () => { editRefPage.value = 1 }, { flush: 'sync' })
+watch(() => editMatchingReferences.value.length, length => {
+  editRefPage.value = Math.min(editRefPage.value, Math.max(1, Math.ceil(length / 20)))
 })
 
 function numericSliderValue(field: string, fallback: number, min: number, max: number) {
@@ -576,7 +581,7 @@ async function save() {
 
 <template>
   <EditorDialog :open="visible" :title="t(screen === 'edit' ? scopeLabel : '样式管理')" width="min(95vw, 1180px)"
-    :scrollable="false" :close-on-backdrop="false" @close="navigate(() => emit('close'))">
+    :scrollable="false" :close-on-backdrop="false" @close="navigate(() => { draft = undefined; clearDraftHistory(); screen = 'entry'; emit('close') })">
     <div class="style-panel style-modal-body" :aria-label="t('样式管理')" @keydown="editKey" @focusout="inputHistoryKey = ''">
       <!-- Top Studio Bar (edit screen only; entry uses dialog title) -->
       <div v-if="screen === 'edit'" class="style-modal-topbar">
@@ -739,7 +744,7 @@ async function save() {
                     </div>
                     <div class="style-field-group">
                       <span class="style-field-label">{{ t('端点') }}</span>
-                      <VlSegmentedControl :model-value="String(current.cap || 'round')" size="sm" full-width surface="activity"
+                      <VlSegmentedControl v-segment-accessibility :model-value="String(current.cap || 'round')" size="sm" full-width surface="activity"
                         :aria-label="t('端点')" :options="capOptions" @update:model-value="setLayer('cap', $event)" />
                     </div>
                   </section>

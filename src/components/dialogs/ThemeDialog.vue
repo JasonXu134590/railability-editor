@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { getLocalizedPaletteName, PRIDE_PALETTES, VlButton, VlPalettePicker, VlSelect, useThemeMode } from '@valance-ui/vue'
+import { getLocalizedPaletteName, PRIDE_PALETTES, VlButton, VlPalettePicker, VlSelect, useThemeMode } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import { t } from '@/core/i18n'
 import { options } from '@/core/labels'

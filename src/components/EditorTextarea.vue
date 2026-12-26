@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, useId } from 'vue'
-import { VlTextarea } from '@valance-ui/vue'
+import { VlTextarea } from '@mizauka/valance-ui-vue'
 
 defineProps<{ label: string }>()
 const field = ref<InstanceType<typeof VlTextarea>>()

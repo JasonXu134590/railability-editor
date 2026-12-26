@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
-import { VlAccordion, VlButton, VlInput, VlPagination } from '@valance-ui/vue'
+import { VlAccordion, VlAlert, VlButton, VlInput, VlPagination } from '@mizauka/valance-ui-vue'
 import { t } from '@/core/i18n'
 import { downloadBlob } from '@/core/storage'
 
@@ -127,11 +127,13 @@ onUnmounted(() => {
       <h3 id="about-dependencies-title">{{ t('第三方依赖许可证') }}</h3>
       <a v-if="inventory" class="editor-link" :href="licenseUrl(inventory.archive)" download
         :aria-busy="downloading" @click.prevent="downloadArchive">{{ t('下载完整许可清单') }}</a>
-      <p v-if="downloadFailed" role="alert">{{ t('无法加载许可原文') }}</p>
+      <VlAlert v-if="downloadFailed" tone="danger" role="alert">{{ t('无法加载许可原文') }}</VlAlert>
       <p v-if="loading" role="status">{{ t('正在加载…') }}</p>
-      <div v-else-if="failed" class="button-row">
-        <span role="alert">{{ t('无法加载许可清单') }}</span>
-        <VlButton size="sm" variant="secondary" @click="loadIndex">{{ t('重试') }}</VlButton>
+      <div v-else-if="failed" class="field-stack">
+        <VlAlert tone="danger" role="alert">{{ t('无法加载许可清单') }}</VlAlert>
+        <div class="button-row">
+          <VlButton size="sm" variant="secondary" @click="loadIndex">{{ t('重试') }}</VlButton>
+        </div>
       </div>
       <template v-else>
         <VlInput v-model="search" clearable prefix-icon="search" :label="t('搜索组件或许可证')" />
@@ -141,9 +143,11 @@ onUnmounted(() => {
             :count="item.license || t('工具链许可声明')" :model-value="expandedLicense === item.range[0]" @update:model-value="expand($event, item.range)">
             <div class="panel-section-body">
               <pre v-if="contents[item.range[0]]?.text" tabindex="0" lang="en" translate="no">{{ contents[item.range[0]].text }}</pre>
-              <div v-else-if="contents[item.range[0]]?.failed" class="button-row">
-                <span role="alert">{{ t('无法加载许可原文') }}</span>
-                <VlButton size="sm" variant="secondary" @click="loadText(item.range)">{{ t('重试') }}</VlButton>
+              <div v-else-if="contents[item.range[0]]?.failed" class="field-stack">
+                <VlAlert tone="danger" role="alert">{{ t('无法加载许可原文') }}</VlAlert>
+                <div class="button-row">
+                  <VlButton size="sm" variant="secondary" @click="loadText(item.range)">{{ t('重试') }}</VlButton>
+                </div>
               </div>
               <p v-else role="status">{{ t('正在加载…') }}</p>
               <a v-if="contents[item.range[0]]?.url" class="editor-link" :href="contents[item.range[0]].url"

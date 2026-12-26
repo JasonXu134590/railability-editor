@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, watchEffect } from 'vue'
-import { VlBadge, VlButton, VlCommandPalette, VlEmptyState, VlInput, VlScrollArea } from '@valance-ui/vue'
+import { VlBadge, VlButton, VlCommandPalette, VlEmptyState, VlInput, VlScrollArea } from '@mizauka/valance-ui-vue'
 import type { ObjectRef } from '@railability/editor-sdk'
 import { objectKey, type EditorStore } from '@/core/editorStore'
 import { collectionLabels, toolItems } from '@/core/labels'

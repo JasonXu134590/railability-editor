@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { VlAlert, VlBadge, VlButton, VlCard, VlSelect } from '@valance-ui/vue'
+import { VlAlert, VlBadge, VlButton, VlCard, VlSelect } from '@mizauka/valance-ui-vue'
 import type { MapNode, RailMap, StyleReference } from '@railability/editor-sdk'
 import { stationSwitchPlan } from '@/core/stationEditPlan'
 import type { stationSelection } from '@/core/stationStyleSdk'

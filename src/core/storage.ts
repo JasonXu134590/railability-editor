@@ -79,7 +79,12 @@ export function loadSnapSettings(): SnapSettings {
   }
   try {
     const raw = localStorage.getItem(SNAP_KEY)
-    if (raw) return { ...defaults, ...JSON.parse(raw) }
+    if (raw) {
+      const saved = JSON.parse(raw)
+      for (const key of Object.keys(defaults) as (keyof SnapSettings)[]) {
+        if (typeof saved?.[key] === 'boolean') defaults[key] = saved[key]
+      }
+    }
   } catch { /* ignore */ }
   return defaults
 }
@@ -114,7 +119,9 @@ export function loadAutosaveSettings(): AutosaveSettings {
 }
 
 export function autosaveInterval(value: unknown): number {
-  return Math.max(1, Math.min(86400, Math.round(Number(value) || 300)))
+  const seconds = typeof value === 'string' && value.trim() ? Number(value) : value
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return 300
+  return Math.max(1, Math.min(86400, Math.round(seconds)))
 }
 
 export function saveAutosaveSettings(settings: AutosaveSettings): void {
@@ -138,9 +145,16 @@ function openRecoveryDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_STORE, { keyPath: 'id' })
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    let blocked = false
+    req.onsuccess = () => {
+      if (blocked) req.result.close()
+      else resolve(req.result)
+    }
     req.onerror = () => reject(req.error)
-    req.onblocked = () => reject(new Error('Recovery storage is busy'))
+    req.onblocked = () => {
+      blocked = true
+      reject(new Error('Recovery storage is busy'))
+    }
   })
 }
 
@@ -188,5 +202,15 @@ export function sanitizeFilename(name: string, ext: string): string {
   const clean = name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim().replace(/[. ]+$/, '') || 'rail-map'
   const stem = clean.toLowerCase().endsWith(extension.toLowerCase()) ? clean.slice(0, -extension.length) : clean
   const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i
-  return `${reserved.test(stem) ? '_' : ''}${stem || 'rail-map'}${extension}`
+  // Keep the extension intact on filesystems with a 255-byte component limit.
+  const encoder = new TextEncoder()
+  let remaining = 255 - encoder.encode(extension).length
+  let result = reserved.test(stem) ? '_' : ''
+  remaining -= result.length
+  for (const char of stem || 'rail-map') {
+    remaining -= encoder.encode(char).length
+    if (remaining < 0) break
+    result += char
+  }
+  return result + extension
 }

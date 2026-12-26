@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { computed } from 'vue'
-import { VlAlert, VlBadge, VlIconButton, VlInput, VlPopover, VlSegmentedControl, VlSelect, VlSlider, VlSwitch } from '@valance-ui/vue'
+import { VlAlert, VlBadge, VlIconButton, VlInput, VlPopover, VlSegmentedControl, VlSelect, VlSlider, VlSwitch } from '@mizauka/valance-ui-vue'
 import type { JsonObject, StationControls } from '@railability/editor-sdk'
 import type { useStationAppearance } from '@/composables/useStationAppearance'
 import type { StationParamDef } from '@/core/stationStyleTypes'
@@ -150,7 +151,7 @@ const tooltip = computed(() => {
         </VlPopover>
       </div>
 
-      <VlSegmentedControl
+      <VlSegmentedControl v-segment-accessibility
         v-else-if="def.type === 'bool' && mixedParamKeys.has(def.key)"
         size="sm"
         full-width

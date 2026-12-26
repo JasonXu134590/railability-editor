@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { styleText } from '@/core/styleText'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { VlAlert, VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlScrollArea, VlSegmentedControl, VlSelect, VlSwitch, VlTag, useToast } from '@valance-ui/vue'
+import { VlAlert, VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlScrollArea, VlSegmentedControl, VlSelect, VlSwitch, VlTag, useToast } from '@mizauka/valance-ui-vue'
 import EditorDialog from '@/components/EditorDialog.vue'
 import type { JsonObject, Locale, ObjectRef, StylePackageKind, StylePackagePreview } from '@railability/editor-sdk'
 import { BUILD } from '@railability/editor-sdk'
@@ -355,6 +356,9 @@ async function apply() {
             <VlButton variant="outline" :disabled="pending" @click="emit('open-store')">{{ t('样式商店') }}</VlButton>
             <span v-if="file" class="recovery-filename">{{ file.name }}</span>
           </div>
+          <VlAlert v-if="!builtin" tone="warning" data-testid="local-style-package-warning">
+            {{ t('请仅从可信来源导入本地样式包。来源不明的 RAILS 文件可能包含异常样式、表达式或 SVG 资源，存在安全隐患。') }}
+          </VlAlert>
           <VlSelect :model-value="builtin" :label="t('内置样式包')" :disabled="pending"
             :options="[{ value: '', label: t('选择') }, { value: 'builtin-pack:jr-east', label: t('JR 东日本') }]"
             @update:model-value="chooseBuiltin" />
@@ -390,7 +394,7 @@ async function apply() {
         </template>
       </template>
       <template v-if="mode === 'export' || preview?.rows.length">
-        <VlSegmentedControl v-model="kind" size="sm" full-width surface="activity" :aria-label="t('样式')"
+        <VlSegmentedControl v-segment-accessibility v-model="kind" size="sm" full-width surface="activity" :aria-label="t('样式')"
           :options="[{ value: 'pathStyles', label: t('线路样式') }, { value: 'stationStyles', label: t('车站样式') }, { value: 'icons', label: t('图标') }]" />
         <VlInput v-model="query" prefix-icon="search" :aria-label="t('搜索样式')" :placeholder="t('搜索样式')" clearable />
         <div class="button-row">

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { VlAlert, VlAccordion, VlBadge, VlButton, VlDivider, VlDropdown, VlIconButton, VlInput, VlProgress, VlSelect, VlSwitch, VlTitleBar, type DropdownItem } from '@valance-ui/vue'
+import { VlAlert, VlAccordion, VlBadge, VlButton, VlCheckbox, VlDivider, VlDropdown, VlIconButton, VlInput, VlProgress, VlSelect, VlSwitch, VlTitleBar, type DropdownItem } from '@mizauka/valance-ui-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import EditorDialog from '@/components/EditorDialog.vue'
+import ExportDisclaimerDialog from '@/components/dialogs/ExportDisclaimerDialog.vue'
 import type { EditorStore } from '@/core/editorStore'
+import { exportDisclaimerSeen, markExportDisclaimerSeen } from '@/core/exportDisclaimer'
 import { imageExportBounds, validPngScale, type ImageExportPreferences } from '@/core/imageExport'
 import { t } from '@/core/i18n'
+import { community } from '@/core/community'
 import { canLinkOpen, canLinkSave } from '@/core/localDocument'
 import { useModalFocus } from '@/core/modalFocus'
 import { downloadBlob, sanitizeFilename, type WorkspaceMode } from '@/core/storage'
@@ -26,16 +29,71 @@ useModalFocus(() => moreFileActionsOpen.value, moreFileActionsRef)
 const exporting = ref<'png' | 'svg'>()
 const exportProgress = ref<number>()
 const exportError = ref('')
+const exportDisclaimerAccepted = ref(false)
+const disclaimerDialogOpen = ref(false)
+const pendingExportFormat = ref<'png' | 'svg' | null>(null)
 let exportController: AbortController | undefined
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
 
 const items = (entries: [string, string][]) => entries.map(([id, label]) => ({ id, label: t(label) }))
 const divider = (id: string): DropdownItem => ({ id, label: '', divider: true })
 const helpItems = computed(() => items([['preferences', '偏好设置'], ['help', '帮助'], ['about', '关于']]))
+function brandAction() {
+  emit('about')
+}
+const brandLabel = computed(() => t('关于') + ' Railability')
+const hasSavedCloud = computed(() =>
+  community &&
+  !!store.cloudSave.value &&
+  !dirty.value &&
+  store.cloudSavedRevision.value !== undefined &&
+  info.value?.revision === store.cloudSavedRevision.value
+)
+const cloudWork = computed(() => store.cloudPublication.value)
+const remixSource = computed(() => store.remixSource.value)
+const isCollab = computed(() => !!cloudWork.value?.role && cloudWork.value.role !== 'owner')
+const isPublished = computed(() => cloudWork.value?.state === 'published')
+const isPending = computed(() => cloudWork.value?.state === 'pending')
+const hasUnpublishedUpdate = computed(() =>
+  !!store.cloudSave.value && isPublished.value && store.cloudSave.value.version > (cloudWork.value?.publishedVersion ?? 0)
+)
+const primarySaveAction = computed(() => {
+  if (!community) return { id: 'save', label: t('保存'), title: `${t('保存')} (${mod}+S)` }
+  if (remixSource.value) {
+    return { id: 'save', label: t('保存改编'), title: `${t('确认并保存为改编作品')} (${mod}+S)` }
+  }
+  if (isCollab.value) {
+    return { id: 'save', label: t('保存到社区'), title: `${t('保存协作修改')} (${mod}+S)` }
+  }
+  if (hasSavedCloud.value) {
+    if (isPending.value) {
+      return { id: 'publish', label: t('待审核'), title: t('作品正在等待管理员审核') }
+    }
+    if (isPublished.value) {
+      if (hasUnpublishedUpdate.value) {
+        return { id: 'publish', label: t('发布更新'), title: t('将本次保存同步更新到已发布作品') }
+      }
+      return { id: 'publish', label: t('已发布'), title: t('查看或编辑已发布作品信息') }
+    }
+    return { id: 'publish', label: t('发布'), title: t('在当前页面公开发布此作品') }
+  }
+  return { id: 'save', label: t('保存到社区'), title: `${t('保存到社区')} (${mod}+S)` }
+})
+const communityStatusLabel = computed(() => {
+  if (!community) return store.linkedName.value || t('本地编辑')
+  if (remixSource.value) return `${t('改编自')} #${remixSource.value.id} · ${remixSource.value.title}（${t('未保存')}）`
+  if (isCollab.value && cloudWork.value) return `${t('协作编辑')} · ${cloudWork.value.ownerName || '#' + cloudWork.value.id}`
+  if (isPending.value && cloudWork.value) return `${t('社区作品 · 待审核')} #${cloudWork.value.id}`
+  if (isPublished.value && cloudWork.value) {
+    if (dirty.value || hasUnpublishedUpdate.value) return t('社区作品 · 有未发布更新')
+    return `${t('社区作品 · 已发布')} #${cloudWork.value.id}`
+  }
+  return t('社区作品 · 未发布草稿')
+})
 const projectShortcuts: Record<string, string> = { open: `${mod}+O`, save: `${mod}+S` }
 const projectItems = computed(() => [
-  ...items([['new', '新建地图'], ['open', '打开 RAILX'], ...(canLinkOpen ? [['open-linked', '打开并关联本地文件'] as [string, string]] : []),
-    ['save', '保存 RAILX'], ...(canLinkSave ? [['save-linked', '另存并关联本地文件'] as [string, string]] : []),
+  ...items([['new', '新建地图'], ['open', '打开 RAILX'], ...(!community && canLinkOpen ? [['open-linked', '打开并关联本地文件'] as [string, string]] : []),
+    ['save', community ? '保存到社区' : '保存 RAILX'], ...(!community && canLinkSave ? [['save-linked', '另存并关联本地文件'] as [string, string]] : []),
   ]).map(item => ({ ...item, shortcut: projectShortcuts[item.id], disabled: busy.value || saving.value || (!item.id.startsWith('open') && !editing.value) })),
 ])
 const recoveryItems = computed(() => [
@@ -77,7 +135,7 @@ const editItems = computed(() => [
     icon: item.id.endsWith(':' + store.pathSelectionMode.value) ? 'check' as const : undefined })),
   divider('tools-divider'),
   { id: 'toolbox:replace', label: t('查找替换'), shortcut: mod + '+H' },
-  ...items([['toolbox:align', '对齐与分布'], ['toolbox:labels', '站名排版'], ['toolbox:worksheet', '站序工作表'],
+  ...items([['toolbox:align', '对齐与分布'], ['toolbox:worksheet', '站序工作表'],
     ['toolbox:spacing', '等距整理'], ['toolbox:geometry', '区间走线']]),
   ...items([['manage-basemap', '底图管理']]),
   { id: 'commands', label: t('命令面板'), shortcut: `${mod}+Shift+P` },
@@ -85,14 +143,18 @@ const editItems = computed(() => [
 const modeOptions = computed(() => modes.map(([value, label]) => ({ value, label: t(label) })))
 const modeLabel = computed(() => modeOptions.value.find(option => option.value === mode.value)?.label)
 const mobilePrimaryProjectItems = computed(() =>
-  items([['new', '新建地图'], ['open', '打开 RAILX'], ['save', '保存 RAILX']]).map(item => ({
+  items([
+    ['new', '新建地图'],
+    ['open', '打开 RAILX'],
+    [primarySaveAction.value.id, primarySaveAction.value.label],
+  ]).map(item => ({
     ...item, disabled: busy.value || saving.value || (item.id !== 'open' && !editing.value),
   })),
 )
 const mobileLinkedProjectItems = computed(() =>
   items([
-    ...(canLinkOpen ? [['open-linked', '打开并关联本地文件'] as [string, string]] : []),
-    ...(canLinkSave ? [['save-linked', '另存并关联本地文件'] as [string, string]] : []),
+    ...(!community && canLinkOpen ? [['open-linked', '打开并关联本地文件'] as [string, string]] : []),
+    ...(!community && canLinkSave ? [['save-linked', '另存并关联本地文件'] as [string, string]] : []),
   ]).map(item => ({
     ...item, disabled: busy.value || saving.value || (!item.id.startsWith('open') && !editing.value),
   })),
@@ -166,17 +228,48 @@ function activateTitleButton(event: KeyboardEvent) {
 function openExport() {
   exportOpen.value = true
   exportError.value = ''
+  exportDisclaimerAccepted.value = false
+  disclaimerDialogOpen.value = false
+  pendingExportFormat.value = null
   exportPreferences.recommend(imageExportBounds(store))
 }
 function closeExport() {
   exportController?.abort()
+  disclaimerDialogOpen.value = false
+  pendingExportFormat.value = null
   exportOpen.value = false
+}
+function openDisclaimerPreview() {
+  pendingExportFormat.value = null
+  disclaimerDialogOpen.value = true
+}
+function closeDisclaimerDialog() {
+  disclaimerDialogOpen.value = false
+  pendingExportFormat.value = null
+}
+function confirmDisclaimerDialog() {
+  markExportDisclaimerSeen('image')
+  exportDisclaimerAccepted.value = true
+  disclaimerDialogOpen.value = false
+  const format = pendingExportFormat.value
+  pendingExportFormat.value = null
+  if (format) void exportImage(format)
+}
+function requestExport(format: 'png' | 'svg') {
+  if (!store.map.value || exporting.value || (format === 'png' && !validPngScale(scale.value))) return
+  if (!exportDisclaimerSeen.image) {
+    pendingExportFormat.value = format
+    disclaimerDialogOpen.value = true
+    return
+  }
+  if (!exportDisclaimerAccepted.value) return
+  void exportImage(format)
 }
 onBeforeUnmount(() => exportController?.abort())
 
 async function exportImage(format: 'png' | 'svg') {
   const map = store.map.value
-  if (!map || exporting.value || (format === 'png' && !validPngScale(scale.value))) return
+  if (!map || exporting.value || !exportDisclaimerAccepted.value || (format === 'png' && !validPngScale(scale.value))) return
   exporting.value = format
   exportProgress.value = undefined
   exportError.value = ''
@@ -212,7 +305,7 @@ function exportDialog(id: string) {
   <VlTitleBar class="top-bar" :mode="mobile ? 'mobile' : 'desktop'" :show-left-toggle="false" :show-right-toggle="false">
     <template #left>
       <div class="top-brand">
-        <VlButton variant="ghost" class="brand-btn" :title="t('关于') + ' Railability'" :aria-label="t('关于') + ' Railability'" @click="emit('about')">
+        <VlButton variant="ghost" class="brand-btn" :title="brandLabel" :aria-label="brandLabel" @click="brandAction">
           <BrandMark />
           <span>Railability</span>
         </VlButton>
@@ -226,7 +319,7 @@ function exportDialog(id: string) {
               :readonly="!editing || busy || !info" @focus="editing && !busy && info && (editingTitle = true)" @blur="commitTitle" @keydown="titleKeys">
             <VlBadge v-if="dirty" class="dirty-dot" tone="warning" size="xs" :aria-label="t('未保存')" :title="t('未保存')">*</VlBadge>
           </div>
-          <small v-if="!mobile && info" class="doc-source-label" :title="store.linkedName.value || t('本地编辑')">{{ store.linkedName.value || t('本地编辑') }}</small>
+          <small v-if="!mobile && info" class="doc-source-label" :title="communityStatusLabel">{{ communityStatusLabel }}</small>
         </div>
         <VlButton v-if="!mobile" id="map-search-trigger" shape="pill" icon="search" variant="outline" :active="searchOpen"
           class="top-search-trigger" :aria-label="t('搜索全图')" :title="`${t('搜索全图')} (${mod}+K)`" aria-haspopup="dialog" :aria-expanded="searchOpen"
@@ -255,7 +348,8 @@ function exportDialog(id: string) {
           </VlDropdown>
           <VlButton size="sm" :title="`${t('打开')} (${mod}+O)`" :disabled="busy || saving" @click="emit('action', 'open')">{{ t('打开') }}</VlButton>
           <VlButton v-if="editing" size="sm" variant="primary" :loading="saving" :disabled="busy || !info"
-            :title="`${t('保存')} (${mod}+S)`" data-guide="save" @click="emit('action', 'save')">{{ t('保存') }}</VlButton>
+            :title="primarySaveAction.title"
+            data-guide="save" @click="emit('action', primarySaveAction.id)">{{ primarySaveAction.label }}</VlButton>
           <VlButton icon="download" size="sm" :disabled="!info" :aria-expanded="exportOpen" aria-haspopup="dialog"
             data-guide="export" @click="openExport">{{ t('导出') }}</VlButton>
         </template>
@@ -289,16 +383,30 @@ function exportDialog(id: string) {
         <VlButton v-if="store.region.value" size="sm" variant="outline" :disabled="!!exporting" @click="exportDialog('export-region')">{{ t('导出框选区域') }}</VlButton>
         <VlButton size="sm" variant="outline" :disabled="!!exporting" @click="exportDialog('print')">{{ t('印刷排版 / PDF') }}</VlButton>
       </div>
+      <VlDivider spacing="sm" />
+      <div class="export-disclaimer-row">
+        <VlCheckbox v-if="exportDisclaimerSeen.image" v-model="exportDisclaimerAccepted" class="export-disclaimer" :disabled="!!exporting"
+          :label="t('我已阅读并同意《导出版权与免责声明》')" />
+        <small v-else class="inline-hint">{{ t('首次导出需阅读并确认《导出版权与免责声明》') }}</small>
+        <VlButton size="xs" variant="ghost" :disabled="!!exporting" @click="openDisclaimerPreview">{{ t('查看声明') }}</VlButton>
+      </div>
       <VlAlert v-if="exportError" tone="danger">{{ exportError }}</VlAlert>
       <VlProgress v-if="exporting === 'png'" show-label :indeterminate="exportProgress === undefined"
         :value="exportProgress ?? 0" :aria-label="t('正在导出 PNG…')" />
     </div>
     <template #footer>
       <VlButton v-if="exporting" variant="secondary" @click="closeExport">{{ t('取消') }}</VlButton>
-      <VlButton variant="secondary" :loading="exporting === 'svg'" :disabled="!!exporting" @click="exportImage('svg')">{{ t('导出 SVG') }}</VlButton>
-      <VlButton variant="primary" :loading="exporting === 'png'" :disabled="!!exporting || !validPngScale(scale)" @click="exportImage('png')">{{ t('导出 PNG') }}</VlButton>
+      <VlButton variant="secondary" :loading="exporting === 'svg'" :disabled="!!exporting || (exportDisclaimerSeen.image && !exportDisclaimerAccepted)" @click="requestExport('svg')">{{ t('导出 SVG') }}</VlButton>
+      <VlButton variant="primary" :loading="exporting === 'png'" :disabled="!!exporting || (exportDisclaimerSeen.image && !exportDisclaimerAccepted) || !validPngScale(scale)" @click="requestExport('png')">{{ t('导出 PNG') }}</VlButton>
     </template>
   </EditorDialog>
+  <ExportDisclaimerDialog
+    :open="disclaimerDialogOpen"
+    kind="image"
+    :confirm-label="pendingExportFormat ? t('我已阅读并同意，继续导出') : t('我已阅读并同意')"
+    @close="closeDisclaimerDialog"
+    @confirm="confirmDisclaimerDialog"
+  />
   <EditorDialog :open="moreFileActionsOpen" :title="t('更多文件操作')" width="380px" @close="moreFileActionsOpen = false">
     <div ref="moreFileActionsRef" class="mobile-file-more" tabindex="-1">
       <VlAccordion v-for="section in mobileMoreSections" :key="section.title" class="panel-section" bordered :default-open="true" :title="t(section.title)">

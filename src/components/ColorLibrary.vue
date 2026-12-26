@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlAccordion, VlButton } from '@valance-ui/vue'
+import { VlAccordion, VlButton } from '@mizauka/valance-ui-vue'
 import { colorLibrary, normalizeColor, updateColor } from '@/core/colorLibrary'
 import { t } from '@/core/i18n'
 

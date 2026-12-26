@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlSelect } from '@valance-ui/vue'
+import { VlBadge, VlButton, VlEmptyState, VlInput, VlPagination, VlSelect } from '@mizauka/valance-ui-vue'
 import type { Entity, JsonObject } from '@railability/editor-sdk'
 import type { EditorStore } from '@/core/editorStore'
 import { objectLabel } from '@/core/labels'

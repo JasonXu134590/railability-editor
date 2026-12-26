@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { VlBadge, VlButton, VlEmptyState, VlIconButton, VlPanel } from '@valance-ui/vue'
+import { VlBadge, VlButton, VlEmptyState, VlIconButton, VlPanel } from '@mizauka/valance-ui-vue'
 import type { JsonObject } from '@railability/editor-sdk'
 import { t } from '@/core/i18n'
 import { layerSummary, layerTitle, renderLayerThumbSvg } from './styleThumb'

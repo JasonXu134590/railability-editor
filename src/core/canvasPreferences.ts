@@ -43,10 +43,13 @@ export function loadCanvasPreferences(): CanvasPreferences {
       return raw !== null && values.includes(raw) ? raw : fallback
     }
     const number = (key: keyof CanvasPreferences, min: number, max: number) => {
-      const raw = Number(read(key) ?? defaults[key])
+      const raw = Number(read(key)?.trim() || defaults[key])
       return Number.isFinite(raw) ? Math.min(max, Math.max(min, raw)) : Number(defaults[key])
     }
-    const toggle = (key: keyof CanvasPreferences) => (read(key) ?? String(defaults[key])) === 'true'
+    const toggle = (key: keyof CanvasPreferences) => {
+      const raw = read(key)
+      return raw === 'true' || (raw !== 'false' && defaults[key] === true)
+    }
     return {
       mode: choice('mode', ['auto', '0', '1', '2'], defaults.mode),
       rasterScale: choice('rasterScale', rasterScales, defaults.rasterScale),

@@ -1,22 +1,24 @@
+import { community, getCloudPublication, loadCloudSave, saveCloud, saveRemixWork, setCloudLocation, type CloudSave, type CloudWorkInfo, type RemixSource } from './community'
 import { stationParamBuffer } from './stationParams'
 import { clearStationSelectionCache } from './stationStyleSdk'
 import { clearStationThumbCache } from '@/components/style-editor/styleThumb'
 import { computed, markRaw, ref, shallowRef, watch } from 'vue'
-import { useThemeMode } from '@valance-ui/vue'
+import { useThemeMode } from '@mizauka/valance-ui-vue'
 import { RailMap, type Bounds, type Command, type DocumentInfo, type DrawingInsertion, type EditorEdit, type EditorQueryResults, type EditorWorkerResults, type JsonObject, type JsonValue, type LoadStage, type ObjectRef, type PathGeometry, type PickedInterval, type Point, type Source, type StyleReference, type View } from '@railability/editor-sdk'
 import { t, useEditorI18n } from './i18n'
 import { editorViewOptions, loadCanvasPreferences, saveCanvasPreferences } from './canvasPreferences'
 import { drawingGeometries, type DrawingGeometryChoice } from './labels'
 import { isNativeFile, writeLocalDocument, type ConflictChoice, type LocalDocument, type LocalHandle } from './localDocument'
 import {
-  clearRecoverySnapshot, DEV_KEY, downloadBlob, loadAutosaveSettings, loadDeveloperMode,
-  listRecoverySnapshots, loadSnapSettings, loadWorkspaceMode, sanitizeFilename, saveAutosaveSettings,
+  clearRecoverySnapshot, DEV_KEY, downloadBlob,
+  loadAutosaveSettings, loadDeveloperMode, listRecoverySnapshots, loadSnapSettings,
+  loadWorkspaceMode, sanitizeFilename, saveAutosaveSettings,
   saveDeveloperMode, saveRecoverySnapshot, saveSnapSettings, saveWorkspaceMode,
   type RecoveryRecord,
 } from './storage'
 
 export type Tool = 'select' | 'pan' | 'box' | 'line' | 'shape' | 'station' | 'node' | 'text' | 'connect' | 'media' | 'brush'
-export type Panel = 'content' | 'layers' | 'styles' | 'toolbox'
+export type Panel = 'content' | 'layers' | 'styles' | 'toolbox' | 'ai'
 export interface ViewBookmark extends JsonObject {
   name: string
   x: number
@@ -28,6 +30,7 @@ export interface ViewBookmark extends JsonObject {
   elevation?: number
 }
 interface InlineDraft {
+  note?: boolean
   target: ObjectRef
   field: string
   value: string
@@ -185,9 +188,10 @@ export function createEditorStore() {
   const drawingCount = ref(0)
   const minimumDrawingPoints = computed(() => lineKind.value === 'terrain' && filled.value ? 3 : 2)
   const drawingLength = ref<number | null>(null)
-  const history = shallowRef<{ title: string; revision: number }[]>([])
+  const history = shallowRef<{ title: string; revision: number; owner?: string }[]>([])
   const historyIndex = ref(0)
   let historyAction: 'undo' | 'redo' | undefined
+  let historyOwner: string | undefined
   let historyLabel = ''
   const styleTarget = shallowRef<ObjectRef>()
   const inline = shallowRef<InlineDraft | null>(null)
@@ -253,6 +257,7 @@ export function createEditorStore() {
   const creationCatalog = computed(() => map.value?.inspect({ op: 'creationCatalog', locale: locale.value }))
   function creationStyle(collection: 'pathStyles' | 'stationStyles', reference: typeof lineStyle, setting: string) {
     return computed(() => {
+      void styleCatalogVersion.value
       const fallback = projectSettings.value?.[setting]
       const selected = reference.value
       if (typeof selected === 'string' || selected === 0 ||
@@ -335,15 +340,19 @@ export function createEditorStore() {
     if (target.collection === 'nodes' && item.station === true) {
       startInline(target, 'name', String(item.name ?? ''), 'secondaryName', String(item.secondaryName ?? ''))
     } else if (target.collection === 'annotations' && !item.image && item.iconId == null) {
-      const secondaryField = item.kind === 'note' ? undefined : 'secondaryText'
+      if (item.kind === 'note') {
+        const value = String(item.text ?? '')
+        inline.value = { target, field: 'text', note: true, value, initialValue: value }
+        return true
+      }
       let text = String(item.text ?? '')
       let secondary = String(item.secondaryText ?? '')
-      if (secondaryField && typeof item.targetId === 'number' && !text.trim()) {
+      if (typeof item.targetId === 'number' && !text.trim()) {
         const path = instance.get({ collection: 'paths', id: item.targetId })
         text = String(path?.name ?? text)
         if (!secondary.trim()) secondary = String(path?.secondaryName ?? secondary)
       }
-      startInline(target, 'text', text, secondaryField, secondary)
+      startInline(target, 'text', text, 'secondaryText', secondary)
     } else return false
     return true
   }
@@ -434,16 +443,20 @@ export function createEditorStore() {
   }
 
   function placeNode(point: Point, station: boolean, insertion?: DrawingInsertion | null, layerId = layer.value) {
+    const rawStyle = stationStyle.value
+    const validStyle = typeof rawStyle === 'number' && rawStyle !== 0 && !map.value?.get({ collection: 'stationStyles', id: rawStyle })
+      ? undefined
+      : rawStyle
     if (insertion) {
       return editTool({
         op: 'insertPathVertex', path: insertion.path, after: insertion.after,
-        point: insertion.point, direction: insertion.direction, station, styleId: stationStyle.value,
+        point: insertion.point, direction: insertion.direction, station, styleId: validStyle,
       }).then(result => result?.[0])
     }
     return perform(async instance => {
       const node = await instance.create('nodes', {
         position: [...point], station, mapLayerId: layerId,
-        direction: 0, ...(station ? { name: '', secondaryName: '', stationStyleId: stationStyle.value } : {}),
+        direction: 0, ...(station ? { name: '', secondaryName: '', stationStyleId: validStyle } : {}),
       })
       return { collection: 'nodes' as const, id: node.id }
     })
@@ -743,7 +756,7 @@ export function createEditorStore() {
           linkedFile = saved
           linkedName.value = saved.handle.name
           savedRevision.value = result.revision
-          autosaveStatus.value = ''
+        autosaveStatus.value = community ? t('已保存到社区') : ''
           if (info.value?.revision === result.revision) await clearRecoverySnapshot(id).catch(() => {})
           return
         }
@@ -791,7 +804,7 @@ export function createEditorStore() {
   let performing = false
   let busyTimer: ReturnType<typeof setTimeout> | undefined
 
-  async function perform<T>(run: (instance: RailMap) => Promise<T>, allowBrowse = false): Promise<T | undefined> {
+  async function perform<T>(run: (instance: RailMap) => Promise<T>, allowBrowse = false, onFailure = setError): Promise<T | undefined> {
     const instance = map.value
     if (!instance || performing || busy.value || (loading.value || (!allowBrowse && !editing.value))) return
     performing = true
@@ -810,7 +823,7 @@ export function createEditorStore() {
         }
       }
       if (instance === map.value) return await run(instance)
-    } catch (reason) { setError(reason) }
+    } catch (reason) { onFailure(reason) }
     finally {
       clearTimeout(busyTimer)
       busyTimer = undefined
@@ -822,7 +835,38 @@ export function createEditorStore() {
     }
   }
 
-  function resetDocument() {
+  let cloudTarget: CloudSave | undefined
+  const cloudSave = ref<CloudSave | undefined>()
+  const cloudSavedRevision = ref<number | undefined>()
+  const cloudPublication = ref<CloudWorkInfo | null>(null)
+  const remixSource = ref<RemixSource | null>(null)
+  async function refreshCloudPublication(target = cloudSave.value) {
+    if (!community || !target) {
+      cloudPublication.value = null
+      return null
+    }
+    try {
+      const res = await getCloudPublication(target.id)
+      if (cloudSave.value?.id === target.id) {
+        cloudPublication.value = res
+      }
+      return res
+    } catch {
+      return cloudPublication.value
+    }
+  }
+  function resetDocument(target?: CloudSave, remix?: RemixSource) {
+    cloudTarget = target
+    cloudSave.value = target
+    cloudSavedRevision.value = undefined
+    cloudPublication.value = null
+    remixSource.value = remix ?? null
+    if (community && target) {
+      setCloudLocation(target)
+      void refreshCloudPublication(target)
+    } else if (community && !remix) {
+      setCloudLocation(undefined)
+    }
     stationParams.clear()
     clearStationSelectionCache(map.value ?? undefined)
     clearStationThumbCache()
@@ -875,8 +919,8 @@ export function createEditorStore() {
           ? { handle, stamp: source.lastModified, bytes: source } : undefined
         await instance.load(source, { fit: false, allowNewerBuild, onStage: reportLoadStage })
         resetDocument()
-        linkedFile = link
-        linkedName.value = link?.handle.name ?? ''
+        linkedFile = community ? undefined : link
+        linkedName.value = linkedFile?.handle.name ?? ''
         if (recovered) savedRevision.value = undefined
         return true
       } finally { loadStage.value = undefined; loading.value = false }
@@ -898,23 +942,36 @@ export function createEditorStore() {
     })
   }
 
-  async function save(options: { copy?: boolean; handle?: LocalHandle; conflict?: (name: string) => Promise<ConflictChoice> } = {}) {
+  async function save(options: { copy?: boolean; remixTitle?: string; handle?: LocalHandle; conflict?: (name: string) => Promise<ConflictChoice> } = {}) {
     const instance = map.value
     if (!instance || busy.value || loading.value || saving.value) return
     const loadGeneration = generation.value
-    if (stationParams.draft.value && !await flushStationParams()) return
-    const filename = sanitizeFilename(name.value, 'railx')
-    const id = backupId
     const current = () => map.value === instance && loadGeneration === generation.value
     saving.value = true
     try {
+      if (stationParams.draft.value && !await flushStationParams()) return
+      if (!current()) return
+      const filename = sanitizeFilename(options.remixTitle?.trim() || name.value, 'railx')
+      const id = backupId
       await recoveryTask
       if (!current()) return
       const before = await options.handle?.getFile()
       const link = before && options.handle ? { handle: options.handle, stamp: before.lastModified, bytes: before } : linkedFile
-      const result = await instance.save({ compact: options.copy })
+      const result = await instance.save({ compact: community || options.copy })
       if (!current()) return
-      if (link && !options.copy) {
+      if (community && !options.copy) {
+        error.value = ''
+        const target = remixSource.value && !cloudTarget
+          ? await saveRemixWork(remixSource.value.id, options.remixTitle?.trim() || name.value, result.blob)
+          : await saveCloud(cloudTarget, filename, result.blob)
+        if (!current()) return
+        cloudTarget = target
+        cloudSave.value = target
+        remixSource.value = null
+        cloudSavedRevision.value = result.revision
+        setCloudLocation(target)
+        void refreshCloudPublication(target)
+      } else if (link && !options.copy) {
         const saved = await writeLocalDocument(link, result.blob, current, options.conflict)
         if (saved === 'copy') { downloadBlob(result.blob, filename); return }
         if (!saved || !current()) return
@@ -960,6 +1017,7 @@ export function createEditorStore() {
       }))
       if (request !== epoch) { instance.destroy(); return }
       map.value = instance
+      instance.on('stylechange', invalidateStyleCatalog)
       instance.on('load', next => {
         info.value = next
         invalidateStyleCatalog()
@@ -1007,17 +1065,24 @@ export function createEditorStore() {
         }
         else {
           history.value = [...history.value.slice(0, historyIndex.value), {
-            title: historyLabel || tool.value, revision: next.revision,
+            title: historyLabel || tool.value, revision: next.revision, owner: historyOwner,
           }].slice(-canvasPreferences.value.historyLimit)
           historyIndex.value = history.value.length
         }
       })
-      await instance.load(new URL('default.railx', document.baseURI), { fit: false, signal, onStage: reportLoadStage })
+      const cloud = community ? await loadCloudSave(signal) : undefined
       if (request !== epoch) return
-      resetDocument()
+      if (community && !cloud) {
+        const project = instance.inspect({ op: 'newProject' })
+        await instance.loadProject({ ...project, settings: { ...project.settings, background: '#F9FAFC' } })
+      } else {
+        await instance.load(cloud?.blob ?? new URL('default.railx', document.baseURI), { fit: false, signal, onStage: reportLoadStage })
+      }
+      if (request !== epoch) return
+      resetDocument(cloud?.target, cloud?.remix)
       const recovery = await listRecoverySnapshots().then(records => records[0] ?? null, () => null)
       if (request !== epoch) return
-      if (recovery) {
+      if (recovery && !community) {
         pendingRecovery.value = recovery
       }
       scheduleRecovery()
@@ -1049,6 +1114,51 @@ export function createEditorStore() {
     historyAction = 'redo'
     try { await instance.redo() } finally { historyAction = undefined }
   })
+  // Only tag writes inside the serialized callback. A pending inspector draft
+  // is committed by perform before this boundary and belongs to the user.
+  function performGroup<T>(owner: string, revision: number, run: (instance: RailMap) => Promise<T>) {
+    return perform(async instance => {
+      if (instance.getInfo().revision !== revision) throw new Error('Stale edit group')
+      historyOwner = owner
+      try { return await run(instance) } finally { historyOwner = undefined }
+    }, false, reason => {
+      // Tool failures belong to the AI conversation. Never hide errors from manual edits.
+      if (developer.value) setError(reason)
+      throw reason
+    })
+  }
+
+  function ownsSteps(owner: string, steps: number) {
+    const end = historyIndex.value
+    return steps > 0 && end >= steps &&
+      history.value.slice(end - steps, end).every(entry => entry.owner === owner)
+  }
+
+  async function undoWithinGroup(instance: RailMap, owner: string) {
+    if (!ownsSteps(owner, 1)) throw new Error('History changed')
+    historyAction = 'undo'
+    try { return await instance.undo() } finally { historyAction = undefined }
+  }
+
+  const rollbackSteps = (steps: number, owner: string, revision: number) => perform(async instance => {
+    if (instance.getInfo().revision !== revision || !ownsSteps(owner, steps)) return 0
+    inline.value = null
+    const grouped = instance as RailMap & {
+      undoGroup?: (steps: number, revision: number, check: () => boolean) => Promise<number>
+    }
+    if (grouped.undoGroup) {
+      historyAction = 'undo'
+      try { return await grouped.undoGroup(steps, revision, () => ownsSteps(owner, steps)) }
+      finally { historyAction = undefined }
+    }
+    // Published SDK 0.6.2 lacks queue-level grouping.
+    let undone = 0
+    while (undone < steps && instance.getInfo().canUndo && ownsSteps(owner, steps - undone)) {
+      await undoWithinGroup(instance, owner)
+      undone++
+    }
+    return undone
+  }, false, reason => { if (developer.value) setError(reason) })
 
   return {
     map, info, view, zoom, overlayDiagnostics, canvasPreferences, selection, selectionKeys, region, mode, tool, panel, propertiesOpen, snap, bookmarks, developer, autosave, autosaveStatus,
@@ -1056,9 +1166,9 @@ export function createEditorStore() {
     pickedInterval, workbenchPreview, multiSelect, pathSelectionMode, selectInterval, selectionMembers, toggleSelection, editPickedInterval,
     busy, saving, loading, loadStage, error, errorCode, generation, name, dirty, editing, primary, primaryObject, layers, activeLayerName, layer, isolatedLayer, isolatedPath, isolatedView, boxFilters,
     grid, screenDark, canvasBackground, inline, propertyTextPreview, propertyLabelOffsetPreview, lineKind, lineControlPoint, geometry, drawingGeometry, previewDrawingGeometry, setDrawingGeometry, setDrawingGeometryParameter, color, lineStyle, stationStyle, stationFavorites, toggleStationFavorite, styleCatalogVersion, invalidateStyleCatalog, drawingLineStyle, drawingStationStyle, creationCatalog, projectSettings, corner, snapEnabled, shape, shapeWidth, shapeHeight, shapeOpacity, filled, connectionType, connectionStart, brushSource, mediaPoint, placementIcon, placeLibraryIcon, imageAspectLocked, context, floating, adjustPath, finishDrawing, undoDrawingPoint, cancelDrawing,
-    drawingCount, minimumDrawingPoints, drawingLength, history, historyIndex, styleTarget, pendingRecovery, linkedName,
-    select, startInline, editInline, isLocked, hasEditableSelection, hasStackableSelection, setLocked, turnNode, toggleNodeStation, placeNode, usePlacementNode, nudgeSelection, fitMap, fitSelection, rotateSelection, locate, isolateLine, selectLineStations, addLineBadge, editTool, deleteSelected, setTool, setError, renameDocument, editBookmarks,
-    acceptRecovery, discardRecovery, restoreDamagedFile, stationHighlight, stationParams, flushStationParams, perform, connectStations, mount, destroy, open, newProject, save, undo, redo,
+    drawingCount, minimumDrawingPoints, drawingLength, history, historyIndex, styleTarget, pendingRecovery, linkedName, cloudSave, cloudSavedRevision, cloudPublication, remixSource, refreshCloudPublication,
+    select, editInline, isLocked, hasEditableSelection, hasStackableSelection, setLocked, turnNode, toggleNodeStation, placeNode, usePlacementNode, nudgeSelection, fitMap, fitSelection, rotateSelection, locate, isolateLine, selectLineStations, addLineBadge, editTool, deleteSelected, setTool, setError, renameDocument, editBookmarks,
+    acceptRecovery, discardRecovery, restoreDamagedFile, stationHighlight, stationParams, flushStationParams, perform, connectStations, mount, destroy, open, newProject, save, undo, redo, performGroup, ownsSteps, undoWithinGroup, rollbackSteps,
   }
 }
 

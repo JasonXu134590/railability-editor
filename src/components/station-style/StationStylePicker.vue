@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { vSegmentAccessibility } from '@/core/segmentAccessibility'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { VlEmptyState, VlIcon, VlIconButton, VlInput, VlPagination, VlScrollArea, VlSegmentedControl } from '@valance-ui/vue'
+import { VlButton, VlEmptyState, VlIconButton, VlInput, VlPagination, VlScrollArea, VlSegmentedControl } from '@mizauka/valance-ui-vue'
 import type { StyleReference } from '@railability/editor-sdk'
 import { objectLabel } from '@/core/labels'
 import type { EditorStore } from '@/core/editorStore'
@@ -29,10 +30,14 @@ const { locale } = useEditorI18n()
 const open = ref(false)
 const query = ref('')
 const tab = ref<'all' | 'favorite' | 'project' | 'builtin'>('all')
-const trigger = ref<HTMLButtonElement>()
+const trigger = ref<InstanceType<typeof VlButton>>()
 const popover = ref<HTMLDivElement>()
 const searchInput = ref<InstanceType<typeof VlInput>>()
 const popoverStyle = ref<Record<string, string>>({})
+
+function triggerEl(): HTMLButtonElement | undefined {
+  return trigger.value?.$el as HTMLButtonElement | undefined
+}
 
 const favorites = computed(() => props.store.stationFavorites.value)
 const previewColor = computed(() => props.store.color.value || '#3674D5')
@@ -113,7 +118,7 @@ function optionThumb(opt: StationStyleOption): string {
 }
 
 function updatePosition() {
-  const el = trigger.value
+  const el = triggerEl()
   if (!el) return
   const rect = el.getBoundingClientRect()
   const width = Math.min(Math.max(rect.width, 280), window.innerWidth - 16)
@@ -158,7 +163,7 @@ function toggle() {
 function pick(opt: StationStyleOption) {
   emit('update:modelValue', opt.value)
   close()
-  trigger.value?.focus()
+  triggerEl()?.focus()
 }
 
 function toggleFavorite(opt: StationStyleOption) {
@@ -169,7 +174,7 @@ function toggleFavorite(opt: StationStyleOption) {
 function onPointerDown(event: PointerEvent) {
   if (!open.value) return
   const target = event.target as Node | null
-  if (target && (trigger.value?.contains(target) || popover.value?.contains(target))) return
+  if (target && (triggerEl()?.contains(target) || popover.value?.contains(target))) return
   close()
 }
 
@@ -179,7 +184,7 @@ function onKeyDown(event: KeyboardEvent) {
     event.preventDefault()
     event.stopPropagation()
     close()
-    trigger.value?.focus()
+    triggerEl()?.focus()
   }
 }
 
@@ -210,22 +215,25 @@ onBeforeUnmount(() => {
 <template>
   <div class="station-style-picker">
     <span class="station-style-picker-label">{{ label }}</span>
-    <button
+    <VlButton
       ref="trigger"
-      type="button"
+      variant="outline"
+      shape="rect"
+      block
+      icon-right="chevron-down"
       class="station-style-picker-trigger"
       role="combobox"
       aria-haspopup="listbox"
       :aria-expanded="open"
       :aria-label="label"
+      :active="open"
       :disabled="disabled"
       @click="toggle"
       @keydown.down.prevent="!open && toggle()"
     >
       <span v-if="triggerThumb" class="style-select-thumb" v-html="triggerThumb"></span>
       <span class="station-style-picker-value" :class="{ 'is-mixed': selectedOption.mixed }">{{ selectedOption.label }}</span>
-      <VlIcon name="chevron-down" :size="14" class="station-style-picker-chevron" aria-hidden="true" />
-    </button>
+    </VlButton>
 
     <Teleport to="body">
       <div v-if="open" ref="popover" class="station-style-popover" :style="popoverStyle">
@@ -238,7 +246,7 @@ onBeforeUnmount(() => {
             :aria-label="t('搜索车站样式')"
             :placeholder="t('搜索车站样式')"
           />
-          <VlSegmentedControl
+          <VlSegmentedControl v-segment-accessibility
             v-model="tab"
             size="sm"
             full-width
@@ -256,8 +264,9 @@ onBeforeUnmount(() => {
               class="station-style-option-card"
               :class="{ 'is-selected': modelValue === opt.value }"
             >
-              <button
-                type="button"
+              <VlButton
+                variant="ghost"
+                shape="rect"
                 class="station-style-option-btn"
                 role="option"
                 :aria-selected="modelValue === opt.value"
@@ -265,7 +274,7 @@ onBeforeUnmount(() => {
               >
                 <span class="station-style-option-thumb" v-html="optionThumb(opt)"></span>
                 <span class="station-style-option-name">{{ opt.label }}</span>
-              </button>
+              </VlButton>
               <VlIconButton
                 v-if="opt.value !== -1"
                 size="xs"

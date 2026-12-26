@@ -93,7 +93,7 @@ onBeforeUnmount(() => {
   gap: 2px 8px;
   padding: 3px 8px;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--ui-font-sm);
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
   pointer-events: none;
