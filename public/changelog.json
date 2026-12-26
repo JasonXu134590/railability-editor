@@ -7,18 +7,22 @@
       "date": "2026-12-26",
       "build": "__BUILD_NUMBER__",
       "items": [
+        "发布时可单独开启二创并选择授权方式。",
         "在社区中可以直接保存草稿、发布更新和改编作品。",
         "编辑器 SDK 和独立 SDK 升级至 0.6.3。"
       ],
       "items_en": [
+        "Enable remixes and choose a license when publishing.",
         "Save drafts, publish updates and remix maps directly in the community.",
         "Updated the editor and standalone SDKs to 0.6.3."
       ],
       "items_ja": [
+        "公開時に二次創作を許可し、ライセンスを選べます。",
         "コミュニティで下書きの保存、更新の公開、作品のリミックスができるようになりました。",
         "エディター SDK と単体 SDK を 0.6.3 に更新しました。"
       ],
       "items_zh_tw": [
+        "發佈時可開啟二創並選擇授權方式。",
         "在社群中可以直接儲存草稿、發佈更新和改編作品。",
         "編輯器 SDK 和獨立 SDK 升級至 0.6.3。"
       ]

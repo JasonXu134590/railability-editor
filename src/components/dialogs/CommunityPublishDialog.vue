@@ -14,7 +14,6 @@ const description = ref('')
 const tagsText = ref('')
 const license = ref<'reserved' | 'attribution' | 'noncommercial' | 'custom'>('reserved')
 const terms = ref('')
-const allowDownload = ref(false)
 const allowRemix = ref(false)
 const commentScope = ref<'open' | 'club' | 'self' | 'closed'>('open')
 const commentScopeOptions = [
@@ -24,7 +23,6 @@ const commentScopeOptions = [
   { value: 'closed', label: '关闭评论' },
 ]
 const licenseOptions = [
-  { value: 'reserved', label: '保留所有权利' },
   { value: 'attribution', label: '署名二创' },
   { value: 'noncommercial', label: '署名 · 仅限非商业二创' },
   { value: 'custom', label: '自定义授权' },
@@ -55,9 +53,8 @@ function syncForm() {
   title.value = Array.from(rawTitle).slice(0, 20).join('')
   description.value = currentWork?.description || ''
   tagsText.value = (currentWork?.tags || []).join(', ')
-  allowDownload.value = currentWork?.allowDownload ?? false
   allowRemix.value = currentWork?.allowRemix ?? false
-  license.value = currentWork?.license ?? (allowRemix.value ? 'attribution' : 'reserved')
+  license.value = currentWork?.license && currentWork.license !== 'reserved' ? currentWork.license : 'attribution'
   terms.value = currentWork?.terms || ''
   commentScope.value = currentWork?.commentScope ?? (currentWork?.commentsClosed ? 'closed' : 'open')
 }
@@ -97,18 +94,16 @@ async function submit() {
     for (const tag of tags) {
       if (existingColors[tag]) tagColors[tag] = existingColors[tag]
     }
-    const effectiveRemix = license.value === 'custom' ? allowRemix.value : license.value !== 'reserved'
     const common = {
       title: cleanTitle,
       description: description.value.trim(),
       tags,
       tagColors,
-      license: license.value,
-      terms: license.value === 'custom' ? terms.value.trim() : '',
+      license: allowRemix.value ? license.value : 'reserved',
+      terms: allowRemix.value && license.value === 'custom' ? terms.value.trim() : '',
       commentScope: commentScope.value,
       commentsClosed: commentScope.value === 'closed',
-      allowDownload: allowDownload.value,
-      allowRemix: effectiveRemix,
+      allowRemix: allowRemix.value,
     }
     if (isSynced.value) {
       await updateCloudWorkMeta(cloudSave.value.id, common)
@@ -194,12 +189,11 @@ function openWork(id: number) {
       <VlInput v-model="title" :label="t('作品标题')" :hint="t('最多 20 字')" :maxlength="20" :disabled="busy" />
       <VlTextarea v-model="description" :label="t('作品简介')" :placeholder="t('支持简单 Markdown 语法')" :maxlength="1500" :rows="4" :disabled="busy" />
       <VlInput v-model="tagsText" :label="t('作品标签')" :placeholder="t('多个标签用逗号分隔，最多 5 个')" :disabled="busy" />
-      <VlSelect v-model="license" :label="t('作品授权')" :options="licenseOptions" :disabled="busy" />
-      <template v-if="license === 'custom'">
+      <VlSwitch v-model="allowRemix" :label="t('允许二创')" :disabled="busy" />
+      <VlSelect v-if="allowRemix" v-model="license" :label="t('作品授权')" :options="licenseOptions" :disabled="busy" />
+      <template v-if="allowRemix && license === 'custom'">
         <VlTextarea v-model="terms" :label="t('授权条款')" :maxlength="500" :rows="3" :disabled="busy" />
-        <VlSwitch v-model="allowRemix" :label="t('允许站内二创')" :disabled="busy" />
       </template>
-      <VlSwitch v-model="allowDownload" :label="t('显示下载按钮')" :disabled="busy" />
       <VlSelect
         :model-value="commentScope"
         :label="t('允许评论范围')"
@@ -221,7 +215,7 @@ function openWork(id: number) {
         <VlButton v-if="(isPublished || isPending) && work" variant="ghost" :disabled="busy" @click="unpublish">{{ isPending ? t('撤回审核') : t('转为未发布') }}</VlButton>
         <VlButton v-if="isPublished && work" variant="outline" :disabled="busy" @click="openWork(work.id)">{{ t('查看作品') }}</VlButton>
         <VlButton :disabled="busy" @click="open = false">{{ t('取消') }}</VlButton>
-        <VlButton variant="primary" :loading="busy" :disabled="busy || !title.trim() || !cloudSave || (license === 'custom' && !terms.trim())" @click="submit">
+        <VlButton variant="primary" :loading="busy" :disabled="busy || !title.trim() || !cloudSave || (allowRemix && license === 'custom' && !terms.trim())" @click="submit">
           {{ isSynced ? t('保存信息') : isUpdate ? t('确认发布更新') : t('确认公开发布') }}
         </VlButton>
       </template>

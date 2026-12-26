@@ -18,7 +18,6 @@ export type CloudWorkInfo = {
   terms?: string
   commentsClosed?: boolean
   commentScope?: 'open' | 'club' | 'self' | 'closed'
-  allowDownload?: boolean
   allowRemix?: boolean
   shareToken?: string
   published: string
@@ -70,12 +69,10 @@ export async function loadCloudSave(signal: AbortSignal): Promise<{ target?: Clo
   if (rawRemix !== null) {
     const id = Number(rawRemix)
     if (!Number.isSafeInteger(id) || id < 1) throw Error(t('无效的改编来源作品'))
-    const [metaRes, dataRes] = await Promise.all([
-      fetch('/api/works/' + id, { cache: 'no-store', signal }),
-      fetch('/api/works/' + id + '/data', { cache: 'no-store', signal }),
-    ])
-    if (!metaRes.ok || !dataRes.ok) throw Error(t('无法加载原作品，可能已被撤回或未开放二创'))
-    const meta = (await metaRes.json().catch(() => null)) as { title?: string; license?: string; terms?: string } | null
+    const metaRes = await apiRequest('/api/works/' + id, { method: 'GET', signal })
+    const meta = await metaRes.json()
+    if (!meta.allowRemix) throw Error(t('无法加载原作品，可能已被撤回或未开放二创'))
+    const dataRes = await apiRequest('/api/works/' + id + '/remix', { method: 'GET', signal })
     return {
       remix: { id, title: meta?.title || '#' + id, license: meta?.license, terms: meta?.terms },
       blob: await dataRes.blob(),
@@ -134,7 +131,6 @@ export async function publishCloudWork(
     terms?: string
     commentsClosed?: boolean
     commentScope?: 'open' | 'club' | 'self' | 'closed'
-    allowDownload?: boolean
     allowRemix?: boolean
   },
 ): Promise<{ id: number; state?: string; updated: boolean; version: number }> {
@@ -161,7 +157,6 @@ export async function updateCloudWorkMeta(
     terms?: string
     commentsClosed?: boolean
     commentScope?: 'open' | 'club' | 'self' | 'closed'
-    allowDownload?: boolean
     allowRemix?: boolean
   },
 ): Promise<void> {

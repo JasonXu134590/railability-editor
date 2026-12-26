@@ -1,4 +1,5 @@
 {
+  "允许二创": "Allow remixes",
   "包名": "Package ID",
   "包版本": "Package version",
   "项目中已有更高版本，无法降级": "A newer version is installed. Downgrades are blocked.",
