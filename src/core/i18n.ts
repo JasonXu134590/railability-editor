@@ -4,7 +4,10 @@ import { configureLocale, useLocale } from '@mizauka/valance-ui-vue'
 
 type LanguagePreference = 'auto' | Locale
 
-const STORAGE_KEY = 'railx.language'
+const inCommunity = typeof window !== 'undefined' && typeof document !== 'undefined'
+  && location.pathname === '/editor/' && !!document.querySelector('meta[name="railability-community"]')
+const STORAGE_KEY = inCommunity ? 'community.language' : 'railx.language'
+const VALANCE_LOCALE_KEY = inCommunity ? 'community.valanceLocale' : 'railx.valanceLocale'
 const SUPPORTED: Locale[] = ['zh-CN', 'zh-TW', 'en', 'ja']
 
 const languageChangeNotices: Record<Locale, string> = {
@@ -36,7 +39,7 @@ function readLanguagePreference(): LanguagePreference {
   } catch {
     // ignore storage errors
   }
-  return 'auto'
+  return inCommunity ? 'zh-CN' : 'auto'
 }
 
 const preference = ref<LanguagePreference>(readLanguagePreference())
@@ -45,6 +48,7 @@ const dictionary = shallowRef<Record<string, string>>({})
 const statusNotice = ref('')
 const dictCache = new Map<Locale, Record<string, string>>()
 let requestToken = 0
+let storageBound = false
 
 async function loadDictionary(locale: Locale): Promise<{ words: Record<string, string>; ok: boolean }> {
   if (locale === 'zh-CN') return { words: {}, ok: true }
@@ -65,19 +69,38 @@ async function loadDictionary(locale: Locale): Promise<{ words: Record<string, s
   }
 }
 
-export async function initEditorI18n(): Promise<Locale> {
+async function applyLanguagePreference(next: LanguagePreference, announce: boolean): Promise<Locale> {
   const token = ++requestToken
-  configureLocale({ storageKey: 'railx.valanceLocale', syncHtmlLang: false })
-  const loc = preference.value === 'auto' ? detectLocale() : preference.value
-  const { words, ok } = await loadDictionary(loc)
+  preference.value = next
+  const resolved = next === 'auto' ? detectLocale() : next
+  const { words, ok } = await loadDictionary(resolved)
   if (token !== requestToken) return activeLocale.value
-  const effective: Locale = ok ? loc : 'zh-CN'
+  const effective: Locale = ok ? resolved : 'zh-CN'
   dictionary.value = words
   activeLocale.value = effective
   document.documentElement.lang = effective
-  if (!ok) statusNotice.value = '语言资源加载失败，暂时使用简体中文。'
   syncValanceLocale(effective)
+  if (announce) {
+    statusNotice.value = ok ? languageChangeNotices[resolved] : '语言资源加载失败，暂时使用简体中文。'
+  } else if (!ok) {
+    statusNotice.value = '语言资源加载失败，暂时使用简体中文。'
+  }
   return effective
+}
+
+export async function initEditorI18n(): Promise<Locale> {
+  configureLocale({ storageKey: VALANCE_LOCALE_KEY, syncHtmlLang: false })
+  if (!storageBound && typeof window !== 'undefined') {
+    storageBound = true
+    window.addEventListener('storage', event => {
+      if (event.key !== STORAGE_KEY) return
+      const next = readLanguagePreference()
+      if (next !== preference.value) {
+        void applyLanguagePreference(next, false)
+      }
+    })
+  }
+  return applyLanguagePreference(readLanguagePreference(), false)
 }
 
 function syncValanceLocale(loc: Locale): void {
@@ -90,23 +113,12 @@ function syncValanceLocale(loc: Locale): void {
 }
 
 async function setLanguagePreference(next: LanguagePreference): Promise<Locale> {
-  const token = ++requestToken
-  preference.value = next
   try {
     localStorage.setItem(STORAGE_KEY, next)
   } catch {
     // ignore
   }
-  const resolved = next === 'auto' ? detectLocale() : next
-  const { words, ok } = await loadDictionary(resolved)
-  if (token !== requestToken) return activeLocale.value
-  const effective: Locale = ok ? resolved : 'zh-CN'
-  dictionary.value = words
-  activeLocale.value = effective
-  document.documentElement.lang = effective
-  syncValanceLocale(effective)
-  statusNotice.value = ok ? languageChangeNotices[resolved] : '语言资源加载失败，暂时使用简体中文。'
-  return effective
+  return applyLanguagePreference(next, true)
 }
 
 /** Translate a Simplified Chinese source string into the active UI locale. */
