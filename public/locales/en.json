@@ -2230,5 +2230,16 @@
   "自由模式下 AI 将不经确认直接执行地图修改；打开外部来源的 RAILX 文件时请谨慎使用。": "In free mode, AI changes the map without asking for confirmation. Use caution when opening RAILX files from external sources.",
   "返回列表": "Back to list",
   "远端接口地址必须使用 HTTPS；仅本地地址（localhost / 127.0.0.1 / [::1]）允许使用 HTTP。": "Remote endpoints require HTTPS. HTTP is allowed only for localhost, 127.0.0.1 and [::1].",
-  "选中站簇": "Select station cluster"
+  "选中站簇": "Select station cluster",
+  "选择所属地区（可选）": "Select region (optional)",
+  "清除地区": "Clear region",
+  "搜索地区、省市或国家…": "Search region, city, or country…",
+  "搜索地区": "Search region",
+  "未找到匹配地区": "No matching regions found",
+  "返回上级": "Back",
+  "选择全部：{0}": "All of {0}",
+  "所属地区": "Region",
+  "按地区筛选": "Filter by region",
+  "全部地区": "All regions",
+  "多个标签用逗号分隔，最多 3 个": "Comma-separated tags, up to 3"
 }

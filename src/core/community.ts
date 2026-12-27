@@ -3,6 +3,11 @@ import { t } from './i18n'
 export const community = location.pathname === '/editor/' && !!document.querySelector('meta[name="railability-community"]')
 export type CloudSave = { id: number; version: number }
 export type RemixSource = { id: number; title: string; license?: string; terms?: string }
+export type CommunityDistrict = {
+  code: number
+  label: string
+  children?: CommunityDistrict[]
+}
 export type CloudWorkInfo = {
   id: number
   state: 'draft' | 'pending' | 'published'
@@ -10,6 +15,7 @@ export type CloudWorkInfo = {
   description: string
   tags?: string[]
   tagColors?: Record<string, string>
+  regionCode?: number
   draftVersion: number
   publishedVersion: number
   role?: 'owner' | 'collaborator' | 'club'
@@ -19,6 +25,7 @@ export type CloudWorkInfo = {
   commentsClosed?: boolean
   commentScope?: 'open' | 'club' | 'self' | 'closed'
   allowRemix?: boolean
+  remixFrom?: number
   shareToken?: string
   published: string
   hidden: boolean
@@ -119,6 +126,13 @@ export async function getCloudPublication(workId: number, signal?: AbortSignal):
   return await response.json()
 }
 
+export async function fetchCommunityDistricts(lang: string): Promise<CommunityDistrict[]> {
+  const res = await fetch(`/api/districts/all?lang=${encodeURIComponent(lang)}&show_areas=true`, { cache: 'force-cache' })
+  if (!res.ok) return []
+  const data = (await res.json().catch(() => null)) as unknown
+  return Array.isArray(data) ? (data as CommunityDistrict[]) : []
+}
+
 export async function publishCloudWork(
   workId: number,
   payload: {
@@ -127,6 +141,7 @@ export async function publishCloudWork(
     description: string
     tags: string[]
     tagColors?: Record<string, string>
+    regionCode?: number
     license?: string
     terms?: string
     commentsClosed?: boolean
@@ -153,6 +168,7 @@ export async function updateCloudWorkMeta(
     description: string
     tags: string[]
     tagColors?: Record<string, string>
+    regionCode?: number
     license?: string
     terms?: string
     commentsClosed?: boolean
